@@ -1,0 +1,1943 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="dark"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取 | 青山木</title><meta name="author" content="青山木"><meta name="copyright" content="青山木"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#0d1117"><meta name="description" content="从「一次请求的上下文该放在哪」讲起，说清 ThreadLocal 为什么把 key 和 value 的位置反过来、开放寻址怎么探测、内存泄漏要满足哪两个条件、JDK 的三层清理机制各自扫多大范围，再接到线程池的运行机制与参数估算、拒绝策略兜底，最后落到 Future 拿结果的坑和 CompletableFuture 补了哪五块。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取">
+<meta property="og:url" content="https://li-s-h.github.io/2026/11/30/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/index.html">
+<meta property="og:site_name" content="青山木">
+<meta property="og:description" content="从「一次请求的上下文该放在哪」讲起，说清 ThreadLocal 为什么把 key 和 value 的位置反过来、开放寻址怎么探测、内存泄漏要满足哪两个条件、JDK 的三层清理机制各自扫多大范围，再接到线程池的运行机制与参数估算、拒绝策略兜底，最后落到 Future 拿结果的坑和 CompletableFuture 补了哪五块。">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://li-s-h.github.io/img/title-picture/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96.jpg">
+<meta property="article:published_time" content="2026-11-30T13:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-01T17:02:12.123Z">
+<meta property="article:author" content="青山木">
+<meta property="article:tag" content="Java">
+<meta property="article:tag" content="并发">
+<meta property="article:tag" content="线程池">
+<meta property="article:tag" content="ThreadLocal">
+<meta property="article:tag" content="InheritableThreadLocal">
+<meta property="article:tag" content="ThreadPoolExecutor">
+<meta property="article:tag" content="Future">
+<meta property="article:tag" content="CompletableFuture">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://li-s-h.github.io/img/title-picture/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96.jpg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取",
+  "url": "https://li-s-h.github.io/2026/11/30/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/",
+  "image": "https://li-s-h.github.io/img/title-picture/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96.jpg",
+  "datePublished": "2026-11-30T13:00:00.000Z",
+  "dateModified": "2026-12-01T17:02:12.123Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "青山木",
+      "url": "https://LI-S-H.github.io"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/%E5%A4%B4%E5%83%8F.jpg"><link rel="canonical" href="https://li-s-h.github.io/2026/11/30/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="stylesheet" href="/css/index.css?v=5.5.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.1.0/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0d1117')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', 'ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          theme === 'dark' ? activateDarkMode() : theme === 'light' ? activateLightMode() : null
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: undefined,
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":false,"highlightFullpage":false,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: false,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><style>
+  #site-title { font-size: 1.76em !important; }
+  #subtitle { font-size: 0.88em !important; }
+
+  /* 卡片悬停放大 + 辉光 */
+  #recent-posts .recent-post-item {
+    transition: transform .3s ease, box-shadow .3s ease, border-color .3s ease;
+  }
+  #recent-posts .recent-post-item:hover {
+    transform: scale(1.025) !important;
+    border-color: rgba(107,159,255,0.5) !important;
+    box-shadow: 0 0 0 1px rgba(107,159,255,0.15),
+                0 0 45px rgba(107,159,255,0.12),
+                0 8px 30px rgba(0,0,0,0.4) !important;
+  }
+
+  /* 首页标题上方头像 */
+  #site-info .avatar-img {
+    display: block;
+    width: 144px;
+    height: 144px;
+    border-radius: 50%;
+    margin: 0 auto 20px;
+    border: 3px solid rgba(107,159,255,0.6);
+    box-shadow: 0 0 30px rgba(107,159,255,0.35),
+                0 0 60px rgba(107,159,255,0.15),
+                0 4px 20px rgba(0,0,0,0.25);
+    object-fit: cover;
+    transition: box-shadow .4s ease, border-color .4s ease;
+  }
+  #site-info .avatar-img:hover {
+    border-color: rgba(107,159,255,0.9);
+    box-shadow: 0 0 40px rgba(107,159,255,0.5),
+                0 0 80px rgba(107,159,255,0.25),
+                0 4px 20px rgba(0,0,0,0.25);
+  }
+
+  /* Mermaid 图表容器样式 */
+  .mermaid-wrap {
+    position: relative;
+    /* 图表固定使用深色画布，主题切换无需销毁并重绘所有 SVG。 */
+    background: #1e1e1e !important;
+    padding: 12px !important;
+    border-radius: 8px !important;
+    border: 1px solid #444 !important;
+    text-align: center;
+    margin: 0 0 20px 0;
+    overflow-x: auto;
+  }
+  .mermaid-wrap > svg {
+    max-width: 100%;
+    height: auto;
+    display: block;
+    margin: 0 auto;
+  }
+  /* 深色图表画布在两种站点主题下保持一致，避免切换时重排。 */
+  [data-theme="dark"] .mermaid-wrap {
+    background: #1e1e1e !important;
+    border-color: #444 !important;
+  }
+</style>
+<meta name="generator" content="Hexo 7.3.0"></head><body><div class="bg-animation" id="web_bg" style="background-image: url(/img/%E8%83%8C%E6%99%AF%E5%9B%BE2.webp);"></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/title-picture/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">青山木</span></a><a class="nav-page-title" href="/"><span class="site-name">ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"></div></nav><div id="post-info"><h1 class="post-title">ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-11-30T13:00:00.000Z" title="发表于 2026-11-30 21:00:00">2026-11-30</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-12-01T17:02:12.123Z" title="更新于 2026-12-02 01:02:12">2026-12-02</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/Java/">Java</a></span></div><div class="meta-secondline"></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><p><strong>【版本说明】</strong> 本文基于 OpenJDK 8 的 <code>ThreadLocal</code>、<code>Thread</code>、<code>InheritableThreadLocal</code> 源码展开，后续章节涉及 <code>ThreadPoolExecutor</code> 与 <code>FutureTask</code>。较新的 JDK 版本对这些类的内部实现做过调整，字段名与方法名可能不同，但本文讨论的机制结论仍然成立。虚拟线程、<code>ScopedValue</code>、<code>ForkJoinPool</code> 与 work-stealing 不在讨论范围内。</p>
+<p>文中涉及「为什么这样设计」的部分，属于基于源码行为的分析，不全是 OpenJDK 作者明确记录的动机。文末附有本文对照的源码位置。</p>
+<blockquote>
+<p><strong>【系列说明】</strong> 本文是《Java 并发》系列的第 5 篇，共 5 篇。系列主线只有一句话：<strong>所有并发问题都来自「共享可变状态」和「线程随时会被调度切换」这两件事。</strong></p>
+<ul>
+<li>第 1 篇：Java 并发基础全解——进程与线程、线程安全、死锁</li>
+<li>第 2 篇：多线程为什么会读到旧值——CPU 缓存、JMM 与 volatile</li>
+<li>第 3 篇：悲观锁与乐观锁——synchronized、CAS 的实现与选型</li>
+<li>第 4 篇：AQS 同步器框架——两个队列、独占与共享</li>
+<li><strong>第 5 篇（本文）</strong>：ThreadLocal 与线程池——线程级作用域、线程复用与异步结果获取</li>
+</ul>
+</blockquote>
+<blockquote>
+<p><strong>【承接上文】</strong> 上一篇讲读写锁时留了一句话：全局读计数回答不了「某个线程自己持有多少次读锁」，所以 <code>ReentrantReadWriteLock</code> 额外用 <code>ThreadLocalHoldCounter</code> 记录线程级持有次数，当时标注「本文不展开」。这一篇就从这里开始——先讲清这个「以线程为作用域」的容器到底是什么，再看它和线程池撞在一起时会出什么事。</p>
+</blockquote>
+<p>先看一段每个 Web 项目都有的代码。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 前置拦截器：校验通过后拿到用户信息</span></span><br><span class="line"><span class="keyword">public</span> <span class="type">boolean</span> <span class="title function_">preHandle</span><span class="params">(HttpServletRequest request, ...)</span> &#123;</span><br><span class="line">    <span class="type">UserContext</span> <span class="variable">user</span> <span class="operator">=</span> authService.check(request.getHeader(<span class="string">&quot;token&quot;</span>));</span><br><span class="line">    request.setAttribute(<span class="string">&quot;user&quot;</span>, user);</span><br><span class="line">    <span class="keyword">return</span> <span class="literal">true</span>;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// 三层之外的一个工具类：只想打一行日志</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">saveOrder</span><span class="params">(OrderForm form)</span> &#123;</span><br><span class="line">    <span class="comment">// 这个 user 从哪来？</span></span><br><span class="line">    log.info(<span class="string">&quot;用户 &#123;&#125; 创建了订单 &#123;&#125;&quot;</span>, user.getId(), form.getOrderId());</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>拦截器里校验出来的 <code>userId</code>，要一路用到 Service、Manager、Mapper、日志组件。用方法参数往下传，中间每一层签名都要多出两个和业务无关的参数；想省掉透传，改成 <code>static</code> 全局变量，结果 A 请求刚写进去，B 请求就把它盖了。</p>
+<p>问题不在「忘了加锁」，在作用域选错了。你要的是「这一次请求内可见」，<code>static</code> 给的是「整个进程内可见」，方法参数给的是「这一次调用内可见」——这三档里没有一档正好合适。</p>
+<p>Java 里还有第四档：<strong>一个线程内可见</strong>，这就是 ThreadLocal。本文按这条线往下走：先给出 ThreadLocal 的定义与适用场景（第一章），再拆开它的内部结构，讲清值存在哪、哈希怎么定位（第二章）；接着讲内存泄漏的定义与成因，重点说明线程池为什么会把它放大（第三章）；然后是 JDK 的三层清理机制与跨线程传值（第四、五章）；线程池部分讲执行机制和参数实践（第六、七章）；最后落到 Future 与 CompletableFuture（第八、九章）。<code>ForkJoinPool</code>、虚拟线程、<code>CompletableFuture</code> 的完整 API 只提名字，不展开。</p>
+<hr>
+<h2 id="一、ThreadLocal-的定义与作用域"><a href="#一、ThreadLocal-的定义与作用域" class="headerlink" title="一、ThreadLocal 的定义与作用域"></a>一、ThreadLocal 的定义与作用域</h2><p>开头那个 <code>userId</code> 该放哪，这一章给出答案。</p>
+<p><strong>先说结论</strong>：ThreadLocal 定义的是「作用域被限制在当前线程内的变量」。它回答「这份数据该在多大范围内可见」；至于「多个线程同时改一份数据怎么办」，那是锁要处理的事。</p>
+<p><strong>定义</strong>：<code>ThreadLocal&lt;T&gt;</code> 是一个容器句柄。调用它的 <code>get()</code> &#x2F; <code>set()</code>，操作的都是<strong>当前线程自己</strong>的那一份数据，不同线程之间互不干扰。</p>
+<p><strong>边界</strong>有四条，第三、五章会逐条兑现：</p>
+<ul>
+<li>只保证同一线程内的绑定关系独立；</li>
+<li>不保证跨线程可见——父线程 <code>set</code> 的值，子线程默认拿不到（第五章）；</li>
+<li>不保证跨线程传递——线程池复用线程时，不会自动带上新请求的上下文（第五章）；</li>
+<li>不保证线程被复用后数据已清理——这正是第三章那场事故的来源。</li>
+</ul>
+<p><strong>辨析</strong>：它和局部变量的区别在哪。局部变量这个<strong>引用</strong>在栈帧上，方法一返回就销毁；但它指向的那个对象在堆上，只要还有别的引用抓住它，对象就照常活着。ThreadLocal 的值挂在 <code>Thread</code> 对象上，作用域是「一个线程」。这两档的差别在普通场景里几乎看不出来，放进线程池就会被放大——第三章。</p>
+<p><strong>最小例子</strong>：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">final</span> <span class="keyword">class</span> <span class="title class_">UserContext</span> &#123;</span><br><span class="line">    <span class="comment">// 同一个类加载器加载的这个类，共享这一个实例</span></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">static</span> <span class="keyword">final</span> ThreadLocal&lt;UserInfo&gt; HOLDER = <span class="keyword">new</span> <span class="title class_">ThreadLocal</span>&lt;&gt;();</span><br><span class="line"></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">static</span> <span class="keyword">void</span> <span class="title function_">set</span><span class="params">(UserInfo user)</span> &#123; HOLDER.set(user); &#125;</span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">static</span> UserInfo <span class="title function_">get</span><span class="params">()</span>          &#123; <span class="keyword">return</span> HOLDER.get(); &#125;</span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">static</span> <span class="keyword">void</span> <span class="title function_">clear</span><span class="params">()</span>            &#123; HOLDER.remove(); &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>拦截器里 <code>UserContext.set(user)</code>，调用链任意深处的工具类里 <code>UserContext.get()</code>，中间各层方法签名一个字都不用改。</p>
+<p><strong>它通常用来放三类东西</strong>：</p>
+<ul>
+<li><strong>身份信息</strong>：登录用户、租户 ID、权限集合。这是最常用的一类，一次请求内所有代码都指向同一个人。</li>
+<li><strong>链路标识</strong>：<code>traceId</code>、<code>requestId</code>。日志框架靠它把同一请求散落在各处的日志行串起来。</li>
+<li><strong>线程内的执行状态</strong>：比如当前线程递归到第几层、本线程持有的数据库连接、本线程持有的 <code>SimpleDateFormat</code>。这类数据的共同点是它本身就适合跟着线程走，共享出去反而危险。</li>
+</ul>
+<p><img src="/img/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/threadlocal-scope.png" alt="全局变量、方法参数、ThreadLocal 三种作用域各自覆盖多大范围"></p>
+<table>
+<thead>
+<tr>
+<th>放法</th>
+<th>作用域</th>
+<th>生命周期</th>
+<th>适合放什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>static</code> 全局变量</td>
+<td>整个进程</td>
+<td>随类存活，类卸载后可回收</td>
+<td>真正的常量、进程级缓存</td>
+</tr>
+<tr>
+<td>方法参数</td>
+<td>一次调用</td>
+<td>随调用栈进出</td>
+<td>只有被调用方才需要的输入</td>
+</tr>
+<tr>
+<td>ThreadLocal</td>
+<td>一个线程</td>
+<td>随线程存活</td>
+<td>一次请求内到处要用、又不该被别人看到的数据</td>
+</tr>
+</tbody></table>
+<p>选型时要一起权衡的是四件事，不是只看一条：<strong>有没有第二个线程要读它、这份数据的预期生命周期有多长、上下文边界在哪一层、放进去的对象本身是否被共享</strong>。当前线程独占这份数据、对象也不被共享时，ThreadLocal 最合适；一旦有第二个线程要读，就要看读的是什么——共享一个不可变对象本来就安全，不必上 ThreadLocal；共享一个可变对象才需要换方案，第五章讲怎么办。</p>
+<p>这里还有一个容易被忽略的边界。前面说 ThreadLocal 管的是作用域、不是线程安全，很容易被读成「用了 ThreadLocal 就线程安全了」，但事实不是：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">static</span> <span class="keyword">final</span> List&lt;String&gt; SHARED = <span class="keyword">new</span> <span class="title class_">ArrayList</span>&lt;&gt;();</span><br><span class="line"><span class="keyword">static</span> <span class="keyword">final</span> ThreadLocal&lt;List&lt;String&gt;&gt; LOCAL = ThreadLocal.withInitial(() -&gt; SHARED);</span><br></pre></td></tr></table></figure>
+
+<p>每个线程确实各自持有一个 Entry，但三个 Entry 的 value 指向的是<strong>同一个</strong> <code>ArrayList</code>。三个线程共同操作这一个对象，没有任何同步手段，<code>add</code> 时可能产生数据竞争——元素丢失、内部数组状态错乱都可能发生。</p>
+<p><strong>核心结论：ThreadLocal 保证的是每个线程拥有独立的变量绑定，不保证被绑定的对象本身是独占的或线程安全的。</strong> 隔离的是「引用槽位」，不是「对象」。想让每个线程真的独占一份，要保证放进去的对象不被其他线程共享——通常用 <code>withInitial(ArrayList::new)</code> 每线程建一个，但也不必非得现场 <code>new</code>：一个只读的、构造后不再修改的对象，共享出去就是安全的。</p>
+<p>可是这里有个说不通的地方：<code>HOLDER</code> 是个 <code>static final</code>，同一类加载器下全 JVM 只有这一个对象，三个线程调的是同一个 <code>set</code> 方法。<strong>同一个对象，怎么存出三份互不相干的值？</strong></p>
+<hr>
+<h2 id="二、ThreadLocal-的内部存储结构"><a href="#二、ThreadLocal-的内部存储结构" class="headerlink" title="二、ThreadLocal 的内部存储结构"></a>二、ThreadLocal 的内部存储结构</h2><p>要回答这个问题，得先看值到底存在谁身上。</p>
+<h3 id="2-1-为什么容器由线程持有"><a href="#2-1-为什么容器由线程持有" class="headerlink" title="2.1 为什么容器由线程持有"></a>2.1 为什么容器由线程持有</h3><p>答案是把归属倒过来：<strong>ThreadLocal 实例本身不存值，它只是查找用的 key；值存在每个 <code>Thread</code> 对象自己的容器里。</strong></p>
+<p>先看大多数人第一反应的设计——这不是 JDK 的实现：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">ThreadLocal 实例</span><br><span class="line">   └── Map&lt;Thread, Object&gt;        ← 线程做 key，所有线程的值都存在这一张表里</span><br></pre></td></tr></table></figure>
+
+<p>实际的结构是这样：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">Thread 对象</span><br><span class="line">   └── threadLocals : ThreadLocalMap</span><br><span class="line">          └── Entry[] table</span><br><span class="line">                 └── Entry &#123; key = ThreadLocal 实例（弱引用）, value = set 进去的对象（强引用） &#125;</span><br></pre></td></tr></table></figure>
+
+<p><img src="/img/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/threadlocal-map-ownership.png" alt="ThreadLocal 的真实存储结构：key 指向共享实例，value 各存一份"></p>
+<p>为什么要把位置反过来，有三个原因。</p>
+<p><strong>一、避免共享容器带来的并发协调。</strong> <code>Map&lt;Thread, Object&gt;</code> 是一张全局可变表，所有线程都要读写。给它加 <code>synchronized</code>，所有线程的 <code>get</code> &#x2F; <code>set</code> 就得排到一条队上；换成 <code>ConcurrentHashMap</code>，也要为并发协调付出同步和扩容上的成本。改成线程私有之后，每个线程只碰自己那张表，正常读写路径上不存在竞争。</p>
+<p><strong>二、变量绑定的生命周期可以依附于线程。</strong> 容器以线程为 key 时，线程结束就得有人把条目删掉；把容器挂在线程上，线程对象消失，容器跟着消失，不需要额外的配对清理。</p>
+<p><strong>三、单表规模小，结构简单。</strong> 每个线程只维护自己用到的条目，通常是几个到几十个，扩容和清理都不会成为热点，也不必考虑并发。</p>
+<h3 id="2-2-哈希计算与线性探测"><a href="#2-2-哈希计算与线性探测" class="headerlink" title="2.2 哈希计算与线性探测"></a>2.2 哈希计算与线性探测</h3><p><code>ThreadLocalMap</code> 底层是 <code>Entry[] table</code> 数组，定位用的是「哈希 + 开放寻址」。</p>
+<p>先看哈希怎么算。每个 <code>ThreadLocal</code> 实例创建时分配一个 <code>threadLocalHashCode</code>，之后每个新实例在此基础上自增 <code>0x61c88647</code>：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">private</span> <span class="keyword">static</span> <span class="keyword">final</span> <span class="type">int</span> <span class="variable">HASH_INCREMENT</span> <span class="operator">=</span> <span class="number">0x61c88647</span>;</span><br><span class="line"><span class="keyword">private</span> <span class="keyword">final</span> <span class="type">int</span> <span class="variable">threadLocalHashCode</span> <span class="operator">=</span> nextHashCode();</span><br><span class="line"><span class="keyword">private</span> <span class="keyword">static</span> <span class="type">AtomicInteger</span> <span class="variable">nextHashCode</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">AtomicInteger</span>();</span><br><span class="line"></span><br><span class="line"><span class="keyword">private</span> <span class="keyword">static</span> <span class="type">int</span> <span class="title function_">nextHashCode</span><span class="params">()</span> &#123;</span><br><span class="line">    <span class="keyword">return</span> nextHashCode.getAndAdd(HASH_INCREMENT);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>这个常数的取值是为了让连续创建的实例在长度为 2 的幂的数组上尽量均匀散开。落槽位置是 <code>threadLocalHashCode &amp; (len - 1)</code>，初始容量 16。</p>
+<p>和 <code>HashMap</code> 不同的是冲突处理方式：</p>
+<ul>
+<li><strong><code>HashMap</code> 用链表法</strong>：算出的槽位上挂一条链表（过长转红黑树），冲突的对象挂在同一条链上。</li>
+<li><strong><code>ThreadLocalMap</code> 用开放寻址</strong>：算出的槽位被占了，就顺着下标 +1 继续往后找，直到遇到空槽。下标推进由 <code>nextIndex(i, len)</code> 完成，回退用 <code>prevIndex(i, len)</code>。</li>
+</ul>
+<p>三种操作都建立在这条规则上：</p>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>从 <code>hash &amp; (len - 1)</code> 开始怎么走</th>
+<th>遇到什么算成功</th>
+<th>遇到什么算失败</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>插入</td>
+<td>逐个槽位往后看</td>
+<td>第一个 <code>null</code> 槽位，放入新 Entry</td>
+<td>不会失败（表快满时先扩容）</td>
+</tr>
+<tr>
+<td>更新</td>
+<td>逐个槽位往后看，比对 key 是否相等</td>
+<td>key 相等的槽位，覆盖它的 value</td>
+<td>走到 <code>null</code> 说明这个 key 不存在</td>
+</tr>
+<tr>
+<td>查询</td>
+<td>逐个槽位往后看，比对 key 是否相等</td>
+<td>key 相等的槽位，返回它的 value</td>
+<td>走到 <code>null</code> 说明这张表里没有</td>
+</tr>
+</tbody></table>
+<p>「遇到 <code>null</code> 就停」是这套规则能成立的前提：一旦中间出现空槽，后面就不可能再有同一个 key 的条目——因为当初插入时一定停在第一个空槽上。</p>
+<p>这里要把两种 null 分清：<strong>上表里的 null 指的是「槽位本身是空的」（<code>tab[i] == null</code>）</strong>；第四章要讲的「脏槽」是另一种情况——槽位上有 Entry，但它的 key 已经被回收（<code>Entry.get() == null</code>）。探测遇到前者就停，遇到后者则顺手清理。</p>
+<p>为什么不用链表：一张表通常只有几个到几十个条目，冲突本来就少。为了极少发生的情况给每次冲突挂一个节点，等于每次插入多分配一个对象、多一次指针跳转；数组连续存放对 CPU 缓存也更友好。</p>
+<p><img src="/img/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/threadlocal-linear-probe.png" alt="两个 ThreadLocal 哈希落到同一槽位时的探测与落位过程"></p>
+<h3 id="2-3-Entry-的结构与弱引用-key"><a href="#2-3-Entry-的结构与弱引用-key" class="headerlink" title="2.3 Entry 的结构与弱引用 key"></a>2.3 Entry 的结构与弱引用 key</h3><p>上一节说探测时要「比对 key」，落到代码里比对的是 <code>e.get()</code> 而不是 <code>e.key</code>。这不是写法习惯，是 <code>Entry</code> 的定义决定的：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">static</span> <span class="keyword">class</span> <span class="title class_">Entry</span> <span class="keyword">extends</span> <span class="title class_">WeakReference</span>&lt;ThreadLocal&lt;?&gt;&gt; &#123;</span><br><span class="line">    Object value;</span><br><span class="line"></span><br><span class="line">    Entry(ThreadLocal&lt;?&gt; k, Object v) &#123;</span><br><span class="line">        <span class="built_in">super</span>(k);</span><br><span class="line">        value = v;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><code>Entry</code> 直接继承了 <code>WeakReference</code>，本身就是对 ThreadLocal 实例的一个弱引用，所以拿不到 <code>key</code> 字段，只能调 <code>get()</code>。</p>
+<p>为什么要这么设计？<strong>因为这里存在一个「对象已经不需要、却回收不掉」的风险</strong>：如果 key 是强引用，那么只要线程活着、这张表活着，即使业务代码早就不需要那个 ThreadLocal 实例了，它也永远回收不掉——容器反过来把 key 钉死了。改成弱引用之后，容器不再强持有 ThreadLocal 实例，GC 才有机会把它收走。</p>
+<p>这两档引用的差别，一句话说清：</p>
+<table>
+<thead>
+<tr>
+<th>引用强度</th>
+<th>回收语义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>强引用</td>
+<td>只要还有引用链指着它，GC 就不会回收</td>
+</tr>
+<tr>
+<td>弱引用</td>
+<td>GC 判定它处于弱可达状态时，就会清掉这个引用，<code>get()</code> 返回 null</td>
+</tr>
+</tbody></table>
+<p>（软引用、虚引用与本文主题无关，不展开。）</p>
+<p>要注意 value 仍然是普通字段，也就是<strong>强引用</strong>。key 松、value 紧，这个不对称是有意为之，但它并没有让泄漏问题消失。</p>
+<hr>
+<h2 id="三、内存泄漏的成因与线程池的放大效应"><a href="#三、内存泄漏的成因与线程池的放大效应" class="headerlink" title="三、内存泄漏的成因与线程池的放大效应"></a>三、内存泄漏的成因与线程池的放大效应</h2><p>第二章留下了两个问题：key 弱、value 强这个不对称，以及它和泄漏的关系。要回答，先得把「内存泄漏」本身讲清楚。</p>
+<h3 id="3-1-什么是内存泄漏"><a href="#3-1-什么是内存泄漏" class="headerlink" title="3.1 什么是内存泄漏"></a>3.1 什么是内存泄漏</h3><p>内存泄漏指的是：<strong>一个对象在业务上已经不再需要，却仍然被某条强引用链指着，导致 GC 无法回收。</strong></p>
+<p>两个关键词缺一不可。「不再需要」是业务语义，「仍被强引用」是技术条件：</p>
+<ul>
+<li>对象还在被使用（比如缓存里的热点数据），占着内存也不算泄漏；</li>
+<li>对象已经不需要，但也没人引用它，GC 会正常回收，同样不算泄漏。</li>
+</ul>
+<p>它危险的地方在于不会立刻报错。程序照常运行，只是堆里不可回收的对象越积越多，直到某次 Full GC 之后空间仍然不够，抛出 <code>OutOfMemoryError</code>。从泄漏发生到服务崩掉，中间可能隔着几小时甚至几天，没有任何异常信号。</p>
+<h3 id="3-2-ThreadLocal-泄漏需要满足什么条件"><a href="#3-2-ThreadLocal-泄漏需要满足什么条件" class="headerlink" title="3.2 ThreadLocal 泄漏需要满足什么条件"></a>3.2 ThreadLocal 泄漏需要满足什么条件</h3><p>把定义套到 ThreadLocal 上，判断标准是这两条是否同时成立：</p>
+<ul>
+<li>value 的<strong>业务生命周期已经结束</strong>（这次请求、这个任务已经处理完了）；</li>
+<li>value 仍然被<strong>一个还活着的线程</strong>通过 <code>ThreadLocalMap</code> 强引用着。</li>
+</ul>
+<p>两条同时成立，就是「不再需要 + 仍被强引用」。</p>
+<p>这个定义说明了两件事。一方面，<code>remove()</code> 不是无条件必须的：如果某个 ThreadLocal 存的就是<strong>本该与线程同寿命</strong>的数据，不 <code>remove</code> 也不构成泄漏。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 记录本线程的执行序号，这个值本来就该活过所有任务</span></span><br><span class="line"><span class="keyword">private</span> <span class="keyword">static</span> <span class="keyword">final</span> ThreadLocal&lt;Integer&gt; SEQ = ThreadLocal.withInitial(() -&gt; <span class="number">0</span>);</span><br></pre></td></tr></table></figure>
+
+<p>另一方面，即使线程最终会销毁，只要它活得比业务数据该活的时间长得多，中间这段时间就是不必要的内存滞留。所以接下来要看的是：线程什么时候会释放这张表，什么时候不会。</p>
+<h3 id="3-3-线程正常退出时，JDK-有一条主动释放路径"><a href="#3-3-线程正常退出时，JDK-有一条主动释放路径" class="headerlink" title="3.3 线程正常退出时，JDK 有一条主动释放路径"></a>3.3 线程正常退出时，JDK 有一条主动释放路径</h3><p>先说线程<strong>会</strong>死的情况。这里不能只靠「<code>Thread</code> 对象不可达 → 整张表变垃圾」这条可达性推论，因为 <code>Thread</code> 对象未必真的不可达：<code>ThreadGroup</code> 在 <code>removeThread</code> 之前引用着它，用户代码里也可能自己存了一份 <code>Thread</code> 引用。</p>
+<p>JDK 的做法是在 <code>Thread.exit()</code> 里主动断开。OpenJDK 8 的 <code>Thread.java</code>：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">private</span> <span class="keyword">void</span> <span class="title function_">exit</span><span class="params">()</span> &#123;</span><br><span class="line">    <span class="keyword">if</span> (group != <span class="literal">null</span>) &#123;</span><br><span class="line">        group.threadTerminated(<span class="built_in">this</span>);</span><br><span class="line">        group = <span class="literal">null</span>;</span><br><span class="line">    &#125;</span><br><span class="line">    <span class="comment">/* Aggressively null out all reference fields: see bug 4006245 */</span></span><br><span class="line">    target = <span class="literal">null</span>;</span><br><span class="line">    <span class="comment">/* Speed the release of some of these resources */</span></span><br><span class="line">    threadLocals = <span class="literal">null</span>;               <span class="comment">// ← 普通 ThreadLocal 的表</span></span><br><span class="line">    inheritableThreadLocals = <span class="literal">null</span>;    <span class="comment">// ← 可继承的那张表</span></span><br><span class="line">    inheritedAccessControlContext = <span class="literal">null</span>;</span><br><span class="line">    blocker = <span class="literal">null</span>;</span><br><span class="line">    uncaughtExceptionHandler = <span class="literal">null</span>;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>线程 run 完退出时，<code>exit()</code> 被调用，两张表上的引用当场断掉。<strong>即使外部还抓着这个已经终止的 <code>Thread</code> 对象，原来的 <code>ThreadLocalMap</code> 也不必跟着它继续活着。</strong></p>
+<p>补充一句版本细节：较新的 8u 更新版本在 <code>exit()</code> 开头还织入了一段 <code>TerminatingThreadLocal</code> 回调（用于「线程结束时」的扩展点），但它不影响上面这两行置空的位置和作用。</p>
+<p>这说明：一次性线程场景下，ThreadLocal 的释放路径是明确的——不依赖业务代码写 <code>remove()</code>，也不依赖 <code>Thread</code> 对象本身先被回收。</p>
+<h3 id="3-4-线程池绕过了这条释放路径"><a href="#3-4-线程池绕过了这条释放路径" class="headerlink" title="3.4 线程池绕过了这条释放路径"></a>3.4 线程池绕过了这条释放路径</h3><p>线程池的工作线程通常会<strong>跨任务复用</strong>：一个 Worker 取完任务不退出，回到循环继续取下一个。核心线程更不会随便结束（除非显式开启 <code>allowCoreThreadTimeOut</code>，或者池被关闭、任务抛异常导致 Worker 终止）。</p>
+<p>于是 3.3 那条 <code>exit()</code> 路径在任务边界上不会被触发。时间线变成：</p>
+<ol>
+<li>请求 A 进来，<code>UserContext.set(userA)</code> → 一个 Entry 进入这个线程的表；</li>
+<li>请求 A 处理完，代码里没写 <code>remove()</code>；</li>
+<li>线程不退出 → 这张表不销毁 → 这个 Entry 还躺在数组里，value 被强引用着；</li>
+<li>请求 B 进来，被分到同一个线程。</li>
+</ol>
+<p><strong>这里要澄清一个常见误解</strong>：如果用的是同一个 <code>static final ThreadLocal</code>，那么后续请求的 <code>set</code> 会命中同一个 key，<strong>直接覆盖旧 value</strong>，不会新增 Entry。同一工作线程、同一 ThreadLocal，只要绑定还在，Entry 数量就是 1。</p>
+<p>所以线程复用带来的后果有两个，一个暴露得快，一个积累得慢：前者是线程污染，后者是内存滞留。先看快的那个。</p>
+<h3 id="3-5-线程污染：比泄漏更早暴露的问题"><a href="#3-5-线程污染：比泄漏更早暴露的问题" class="headerlink" title="3.5 线程污染：比泄漏更早暴露的问题"></a>3.5 线程污染：比泄漏更早暴露的问题</h3><p>userA 有创建订单的权限，<code>set</code> 进去；请求结束没清理；userB 的请求被同一个线程接手，而代码在 <code>get</code> 之前没有先 <code>set</code>——比如公共校验逻辑写成了「上下文里已经有值就不重复查库」。于是 userB 拿着 userA 的身份去查订单、创建订单。</p>
+<p>这不是异常，不是报错。日志里一切正常，只是 A 用户的数据出现在了 B 用户的响应里。</p>
+<p>反过来说，<strong>没写 <code>remove()</code> 也不等于下一个请求一定会读到脏数据</strong>：如果 B 的链路在 <code>get</code> 之前就先 <code>set</code> 覆盖了旧值，这次就不会串。问题在于这依赖每条链路都恰好先写后读——只要有一条漏了，事故就成立，而这种依赖没法靠代码评审长期保证。</p>
+<p>这个事故说明的正是第一章那条边界：<strong>ThreadLocal 的隔离单位是线程，不是请求。线程被复用之后，「同一个线程」不再等于「同一个请求」。</strong></p>
+<h3 id="3-6-泄漏的三种形态与-value-无法回收的原因"><a href="#3-6-泄漏的三种形态与-value-无法回收的原因" class="headerlink" title="3.6 泄漏的三种形态与 value 无法回收的原因"></a>3.6 泄漏的三种形态与 value 无法回收的原因</h3><p>线程不退出、又没 <code>remove()</code> 时，泄漏的具体形态取决于用法，分三种：</p>
+<table>
+<thead>
+<tr>
+<th>用法</th>
+<th>Entry 数量</th>
+<th>后果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>固定 <code>static final</code> ThreadLocal，反复 <code>set</code></td>
+<td>未移除且已建立绑定时为 1</td>
+<td>不会线性增长，但<strong>最后一次 set 的 value 会长期滞留</strong>，且存在线程污染风险</td>
+</tr>
+<tr>
+<td>不断 <code>new ThreadLocal()</code> 且没及时清理</td>
+<td>可能持续累积</td>
+<td>每个实例一个 Entry，条目数随使用量增长；自动清理能收掉一部分，但不可依赖，严重时可能导致 OOM</td>
+</tr>
+<tr>
+<td>固定 ThreadLocal，但 value 本身是持续增长的集合</td>
+<td>未移除时为 1</td>
+<td>单个 Entry 里装着一路 append 的 List &#x2F; Map，照样能把堆吃满</td>
+</tr>
+</tbody></table>
+<p>第一种最普遍，也最容易被忽视——它不会让 Entry 变多，所以「数条目」这种排查方式看不出来，但脏 value 一直挂在核心线程上。</p>
+<p>那么这块 value 为什么回收不掉？把 Entry 上几条引用边的强度摆清楚：</p>
+<ul>
+<li><code>Entry extends WeakReference&lt;ThreadLocal&lt;?&gt;&gt;</code> → <strong>key 是弱引用</strong>；</li>
+<li><code>Object value;</code> → <strong>value 是普通强引用</strong>；</li>
+<li>Entry 被 <code>table[]</code> 数组引用，数组被 <code>ThreadLocalMap</code> 强引用，<code>ThreadLocalMap</code> 被 <code>Thread</code> 强引用。</li>
+</ul>
+<p>连起来：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">Thread（不退出） → ThreadLocalMap → Entry[] → Entry → value（强引用）</span><br></pre></td></tr></table></figure>
+
+<p>只要这条链在，GC 就不能回收 value。而这次任务早就结束了，value 里装的是 userA 的整个对象图——用户信息、权限列表、可能还有购物车。</p>
+<p>注意这里的关键：<strong>只要这个静态字段一直强引用着 ThreadLocal 实例（<code>static final</code> 的典型情况），key 就一直是强可达的、不会被 GC 清成 null，于是 JDK 的清理逻辑连识别信号都拿不到。</strong> 这条链既不会被 <code>exit()</code> 断开，也不会被清理逻辑扫到。</p>
+<p>还有一个更严重的情况：<strong>类被卸载了，也不代表这块内存就放掉了。</strong> 想想 Web 容器——Tomcat 这类容器会复用线程池里的线程，应用热部署时旧的 <code>ClassLoader</code> 该被卸载了，但只要某个长命线程的 <code>ThreadLocalMap</code> 里还挂着这个应用创建的 value，这条引用链就把 <code>ClassLoader</code> 一起钉住了。这也是「应用重新部署后老版本类还在堆里」这类类加载器泄漏的典型来源。</p>
+<h3 id="3-7-static-final-声明的必要性"><a href="#3-7-static-final-声明的必要性" class="headerlink" title="3.7 static final 声明的必要性"></a>3.7 static final 声明的必要性</h3><p>既然问题出在没清理，为什么标准写法还要求把 ThreadLocal 声明成 <code>static final</code>？因为在线程用完就销毁的场景下，ThreadLocal 实例根本不需要和线程同生共死。下一轮请求会创建全新的线程、全新的表，旧的 ThreadLocal 实例继续被复用没有任何问题——它只是一个 key。</p>
+<p>既然一个实例就能服务所有线程、也能服务同一线程的所有请求，那就创建一个一直用。反复 <code>new ThreadLocal</code> 只是白白多分配对象、多算 hash、多占内存。</p>
+<p>所以 <strong><code>static final</code> 是效率上的正确选择，不是错误</strong>。它带来的唯一副作用是：在静态字段保持强可达的这段时间里，key 不会失效，JDK 的自动清理机制对它无效——于是主动清理的责任完全落回调用方。</p>
+<h3 id="3-8-使用规范"><a href="#3-8-使用规范" class="headerlink" title="3.8 使用规范"></a>3.8 使用规范</h3><p>把前面的结论落成代码，就是这一段：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 定义为 static final，避免重复创建 ThreadLocal 实例</span></span><br><span class="line"><span class="keyword">private</span> <span class="keyword">static</span> <span class="keyword">final</span> ThreadLocal&lt;UserContext&gt; userContextHolder = <span class="keyword">new</span> <span class="title class_">ThreadLocal</span>&lt;&gt;();</span><br><span class="line"></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">processRequest</span><span class="params">(HttpServletRequest request)</span> &#123;</span><br><span class="line">    <span class="keyword">try</span> &#123;</span><br><span class="line">        <span class="comment">// 在 try 块中设置值</span></span><br><span class="line">        <span class="type">UserContext</span> <span class="variable">context</span> <span class="operator">=</span> buildUserContext(request);</span><br><span class="line">        userContextHolder.set(context);</span><br><span class="line"></span><br><span class="line">        <span class="comment">// 执行业务逻辑</span></span><br><span class="line">        doBusinessLogic();</span><br><span class="line">    &#125; <span class="keyword">finally</span> &#123;</span><br><span class="line">        <span class="comment">// 在 finally 块中必须清理，确保无论是否发生异常都会执行</span></span><br><span class="line">        userContextHolder.remove();</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>两条规矩各自挡掉一类问题：</p>
+<table>
+<thead>
+<tr>
+<th>规矩</th>
+<th>挡掉的问题</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>static final</code> 声明</td>
+<td>重复创建实例、浪费内存</td>
+<td>一个实例就够当所有线程的 key，new 多次只是多份对象和 hash</td>
+</tr>
+<tr>
+<td><code>finally</code> 里 <code>remove()</code></td>
+<td>内存滞留 + 线程污染</td>
+<td>线程不退出、表也不销毁，只有 <code>remove()</code> 能主动把这一条摘掉</td>
+</tr>
+</tbody></table>
+<p>再加一条更容易漏的：<strong>线程进来后，用之前先 <code>set</code> 刷新</strong>。<code>remove()</code> 兜住的是自己这条链路；如果 <code>set</code> 藏在某个 <code>if</code> 分支里、<code>get</code> 在另一条分支上，脏数据还是会被读到。入口统一 <code>set</code>、出口统一 <code>remove</code>、中间只 <code>get</code>，这条链路才是闭合的。</p>
+<p><strong><code>remove()</code> 和 <code>set(null)</code> 不是一回事</strong>，这个区别面试常问：</p>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>对 Entry 做什么</th>
+<th>再次 <code>get()</code> 会怎样</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>set(null)</code></td>
+<td>Entry 保留，key 不变，value 置 null</td>
+<td>命中这个 Entry，返回 null，<strong>不会走 <code>initialValue()</code></strong></td>
+</tr>
+<tr>
+<td><code>remove()</code></td>
+<td>整个绑定被摘掉，并触发清理（第四章）</td>
+<td>表里没有这个 key 了，重新走 <code>initialValue()</code> 初始化</td>
+</tr>
+</tbody></table>
+<p><code>set(null)</code> 只是把这一条绑定的值换成 null，绑定本身还在，所以下一次 <code>get()</code> 仍然命中这条 Entry、直接返回 null。如果希望这个线程回到「从未设置过」的状态、让下一次 <code>get()</code> 重新执行 <code>initialValue()</code>，只能用 <code>remove()</code>。</p>
+<h3 id="3-9-嵌套场景下的上下文恢复"><a href="#3-9-嵌套场景下的上下文恢复" class="headerlink" title="3.9 嵌套场景下的上下文恢复"></a>3.9 嵌套场景下的上下文恢复</h3><p>3.8 的 <code>finally &#123; remove(); &#125;</code> 假设这个方法是上下文的起点：方法结束时，上下文就该消失。但如果一个内部方法只是临时改写调用方已有的上下文，退出时直接 <code>remove</code> 会把外层业务的数据一起清掉。</p>
+<p>这时正确的写法是保存—替换—恢复。<strong>先约定一个前提：以下示例把 <code>null</code> 当作「不存在有效的用户上下文」</strong>，适用于不需要区分「从来没有绑定过」和「绑定过但值是 null」这两种情况的业务场景。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">UserContext</span> <span class="variable">previous</span> <span class="operator">=</span> userContextHolder.get();</span><br><span class="line"><span class="keyword">try</span> &#123;</span><br><span class="line">    userContextHolder.set(systemContext);   <span class="comment">// 临时切换到系统身份</span></span><br><span class="line">    doInternalJob();</span><br><span class="line">&#125; <span class="keyword">finally</span> &#123;</span><br><span class="line">    <span class="keyword">if</span> (previous != <span class="literal">null</span>) &#123;</span><br><span class="line">        userContextHolder.set(previous);    <span class="comment">// 恢复外层上下文</span></span><br><span class="line">    &#125; <span class="keyword">else</span> &#123;</span><br><span class="line">        userContextHolder.remove();         <span class="comment">// 约定下等同「原本没有」，清掉</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>为什么必须加这个前提：<code>get()</code> 返回 null 有两种成因——表里根本没有这个 key（并且 <code>initialValue()</code> 也返回 null），或者有 key 但 value 被显式设成了 null。而且 <code>get()</code> 本身还可能触发初始化，让「原本没有」变成「有了一个默认值的绑定」。要严格区分这几种状态，得用别的信号（比如额外的 <code>boolean</code> 标记），不值得为它写一套通用恢复框架，所以这里约定清楚边界即可。</p>
+<p>这个「先备份、用完还原」的形状，和第五章 TTL 的 <code>Restore</code> 步骤是同一件事——框架无非是把这段手写逻辑自动化了。</p>
+<p>最后一条边界：<strong>remove() 不等于 close()<strong>。表里存的是引用，数据库连接、文件句柄、缓冲区这类资源对象，<code>remove()</code> 只是断开引用，不会触发它们的释放逻辑。存这类东西时，<code>finally</code> 里既要 <code>remove()</code> 也要按资源自己的释放协议释放——<code>close()</code> 该不该调、调在 <code>remove()</code> 之前还是之后，取决于这个资源的所有权归谁。要保证的是：</strong>释放动作本身抛异常，也不能让 <code>remove()</code> 被跳过</strong>。</p>
+<p>只提一句、本文不展开：JDK 21 之后虚拟线程可以开到几十万，「每线程一份」的份数被急剧放大，给大量虚拟线程挂大对象需要重新评估。</p>
+<p><strong>抛出问题</strong>：这一章整章都在说「靠 <code>remove()</code>」。可现实是程序员会忘写，JDK 不可能把内存安全押在自觉上——<code>ThreadLocalMap</code> 里确实写了一整套清理逻辑。它们到底清什么、什么时候清、为什么对 <code>static final</code> 的实例救不上？这就是第四章。</p>
+<hr>
+<h2 id="四、JDK-的三层清理机制"><a href="#四、JDK-的三层清理机制" class="headerlink" title="四、JDK 的三层清理机制"></a>四、JDK 的三层清理机制</h2><p>第三章的结论是：能不能释放，取决于有没有人主动 <code>remove()</code>。但 JDK 确实写了一整套清理逻辑。它们清什么、什么时候清、为什么对 <code>static final</code> 无效，这一章讲清楚。</p>
+<h3 id="4-1-为什么-key-弱引用、value-强引用"><a href="#4-1-为什么-key-弱引用、value-强引用" class="headerlink" title="4.1 为什么 key 弱引用、value 强引用"></a>4.1 为什么 key 弱引用、value 强引用</h3><p>2.3 只给了一句结论：key 必须是弱引用，否则容器会把实例钉死。这一节把两个方向都补齐——为什么 value 不能也弱，以及这个取舍漏掉了什么。这是清理论述的起点，也是面试里最常问的一问。</p>
+<p><strong>key 为什么必须是弱引用。</strong></p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">ThreadLocal&lt;UserInfo&gt; local = <span class="keyword">new</span> <span class="title class_">ThreadLocal</span>&lt;&gt;();</span><br><span class="line">local.set(user);</span><br><span class="line">local = <span class="literal">null</span>;      <span class="comment">// 业务代码放弃这个变量</span></span><br></pre></td></tr></table></figure>
+
+<p>如果 key 是强引用，<code>local = null</code> 之后，只要线程和它那张表还活着，那条 Entry 就一直通过 <code>Thread → ThreadLocalMap → Entry → key</code> 抓着 ThreadLocal 实例。更糟的是业务侧已经没有 key 了，<strong>连 <code>remove()</code> 都调不出来</strong>——这个条目成了永远访问不到、也永远回收不掉的死结。</p>
+<p>key 改成弱引用之后，GC 一旦判定它弱可达，<code>e.get()</code> 就变 null，给清理逻辑留下一个可识别的标记。</p>
+<p><strong>value 为什么不能也弱引用。</strong></p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">private</span> <span class="keyword">static</span> <span class="keyword">final</span> ThreadLocal&lt;<span class="type">byte</span>[]&gt; BUFFER = <span class="keyword">new</span> <span class="title class_">ThreadLocal</span>&lt;&gt;();</span><br><span class="line"></span><br><span class="line">BUFFER.set(<span class="keyword">new</span> <span class="title class_">byte</span>[<span class="number">1024</span> * <span class="number">1024</span>]);   <span class="comment">// 这块 buffer 只被这一条 Entry 引用着</span></span><br><span class="line"><span class="type">byte</span>[] buf = BUFFER.get();</span><br></pre></td></tr></table></figure>
+
+<p>如果 value 也用弱引用，两次 <code>get</code> 之间发生一次 GC，这块 buffer 变成弱可达就被清掉了，第二次 <code>get()</code> 返回 null——「我存进去的东西」凭空消失。</p>
+<p>但这里有个前提要说准：<strong>这个论证成立，是因为 <code>BUFFER</code> 是静态字段，key 一直强可达、没有失效。</strong> 如果 key 本身被回收了，<code>e.get()</code> 返回 null，那么即使 value 是强引用，你也取不到——因为定位条目靠的是 key 相等。所以「value 必须强引用」防的是「key 还活着、value 却被提前回收」，而不是「key 已经死了还能取出 value」。</p>
+<p>一句话：<strong>key 弱，是为了不让容器阻止无用的 key 被回收；value 强，是为了在 key 仍然有效时，保证存进去的对象还在。</strong></p>
+<p>还有一个边界：弱引用只识别「真的没人再要这个 key」的情况。如果 value 里的对象反过来持有 ThreadLocal 实例，那么 <code>Thread → Map → Entry → value → … → key</code> 这条强引用会把 key 重新变成强可达，<code>e.get()</code> 永远不会是 null，清理也就等不到信号。</p>
+<p><strong>那个 <code>key == null</code>，是 JDK 识别垃圾条目的唯一信号。</strong> 后面所有清理逻辑都从它推出来。</p>
+<h3 id="4-2-三层清理总览"><a href="#4-2-三层清理总览" class="headerlink" title="4.2 三层清理总览"></a>4.2 三层清理总览</h3><p><code>ThreadLocalMap</code> 的清理体系分三层，前两层是核心清理算法，第三层是基于区间清理实现的全表扫描策略。</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">ThreadLocalMap 清理体系</span><br><span class="line">├── 区间清理  expungeStaleEntry(staleSlot)</span><br><span class="line">│     从起点清到下一个 null 槽，顺带把错位条目搬回探测链</span><br><span class="line">├── 启发式清理 cleanSomeSlots(i, n)</span><br><span class="line">│     只扫对数量级的槽位，撞到脏槽就转交区间清理并扩大预算</span><br><span class="line">└── 全表清理  expungeStaleEntries()</span><br><span class="line">      rehash 前遍历整个数组，对每个脏槽调一次区间清理</span><br></pre></td></tr></table></figure>
+
+<p>后面统一用这三个名字：<strong>区间清理</strong>、<strong>启发式清理</strong>、<strong>全表清理</strong>。</p>
+<p><img src="/img/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/threadlocal-cleanup-trigger.png" alt="三层清理各自的触发点与扫描范围"></p>
+<h3 id="4-3-run：连续区间"><a href="#4-3-run：连续区间" class="headerlink" title="4.3 run：连续区间"></a>4.3 run：连续区间</h3><p>开放寻址会在数组上形成一段段「被占满的连续区间」，<code>ThreadLocalMap</code> 的注释里称之为 <strong>run</strong>：<strong>两个 <code>null</code> 槽之间的一段连续非空槽位</strong>。</p>
+<p>一个 run 里可以同时存在有效 Entry 和脏 Entry（key 为 null 的条目）。一次区间清理的作用范围是<strong>从指定脏槽开始，到本 run 末尾（即下一个 <code>null</code> 槽之前）</strong>——不是整个 run，因为起点之前的槽位不归这次调用管。这个区分决定了下面起点变量为什么存在。</p>
+<h3 id="4-4-清理的触发时机"><a href="#4-4-清理的触发时机" class="headerlink" title="4.4 清理的触发时机"></a>4.4 清理的触发时机</h3><p><code>set</code> 和 <code>get</code> 在探测过程中会检查 <code>e.get()</code> 是不是 null，发现脏槽就地处理；<code>remove</code> 只比对目标 key，<strong>不会在探测途中主动清理撞见的脏槽</strong>。没人调用，就没人清理。</p>
+<p><code>set()</code> 即使一路顺利、没有遇到脏槽，插入之后也会调一次启发式清理：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">tab[i] = <span class="keyword">new</span> <span class="title class_">Entry</span>(key, value);</span><br><span class="line"><span class="type">int</span> <span class="variable">sz</span> <span class="operator">=</span> ++size;</span><br><span class="line"><span class="keyword">if</span> (!cleanSomeSlots(i, sz) &amp;&amp; sz &gt;= threshold)</span><br><span class="line">    rehash();</span><br></pre></td></tr></table></figure>
+
+<p>只有这次抽查没清出任何脏槽（返回 <code>false</code>）、并且条目数已达阈值，才继续判断要不要 <code>rehash()</code>。</p>
+<p>另有一条分支不经过这里：当前线程第一次 <code>set</code>、还没有 <code>ThreadLocalMap</code> 时，直接 <code>new ThreadLocalMap(this, firstValue)</code> 建表就结束了。</p>
+<h3 id="4-5-set-遇到脏槽：replaceStaleEntry-的三步"><a href="#4-5-set-遇到脏槽：replaceStaleEntry-的三步" class="headerlink" title="4.5 set 遇到脏槽：replaceStaleEntry 的三步"></a>4.5 set 遇到脏槽：replaceStaleEntry 的三步</h3><p>下面以 <code>set</code> 为例讲全套机制——选它是因为只有 <code>set</code> 会同时用到区间清理和启发式清理。</p>
+<p><code>set()</code> 的正常路径就是第二章那张表：从 <code>hash &amp; (len - 1)</code> 往后探测，撞到 key 相等就更新，撞到空槽就插入。关键在于：探测途中每经过一个 Entry，都会顺手检查 <code>e.get()</code>。<strong>一旦发现 <code>key == null</code>，就转到 <code>replaceStaleEntry()</code> 处理。</strong></p>
+<p>这段代码是整个机制里最绕的部分，要同时做三件事：安置新值、决定清理起点、执行清理。先约定两个变量：</p>
+<ul>
+<li><code>staleSlot</code>：本次探测中<strong>第一个</strong>遇到的脏槽下标；</li>
+<li><code>slotToExpunge</code>：区间清理的起点，初始值等于 <code>staleSlot</code>。</li>
+</ul>
+<p>源码如下：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">private</span> <span class="keyword">void</span> <span class="title function_">replaceStaleEntry</span><span class="params">(ThreadLocal&lt;?&gt; key, Object value, <span class="type">int</span> staleSlot)</span> &#123;</span><br><span class="line">    Entry[] tab = table;</span><br><span class="line">    <span class="type">int</span> <span class="variable">len</span> <span class="operator">=</span> tab.length;</span><br><span class="line">    Entry e;</span><br><span class="line"></span><br><span class="line">    <span class="comment">// ① 向前找：本 run 里最靠前的脏槽</span></span><br><span class="line">    <span class="type">int</span> <span class="variable">slotToExpunge</span> <span class="operator">=</span> staleSlot;</span><br><span class="line">    <span class="keyword">for</span> (<span class="type">int</span> <span class="variable">i</span> <span class="operator">=</span> prevIndex(staleSlot, len); (e = tab[i]) != <span class="literal">null</span>; i = prevIndex(i, len))</span><br><span class="line">        <span class="keyword">if</span> (e.get() == <span class="literal">null</span>)</span><br><span class="line">            slotToExpunge = i;</span><br><span class="line"></span><br><span class="line">    <span class="comment">// ② 向后找：目标是这个 key，或者本 run 的尾部空槽</span></span><br><span class="line">    <span class="keyword">for</span> (<span class="type">int</span> <span class="variable">i</span> <span class="operator">=</span> nextIndex(staleSlot, len); (e = tab[i]) != <span class="literal">null</span>; i = nextIndex(i, len)) &#123;</span><br><span class="line">        ThreadLocal&lt;?&gt; k = e.get();</span><br><span class="line"></span><br><span class="line">        <span class="keyword">if</span> (k == key) &#123;                       <span class="comment">// 找到同一个 key：更新并交换</span></span><br><span class="line">            e.value = value;</span><br><span class="line">            tab[i] = tab[staleSlot];</span><br><span class="line">            tab[staleSlot] = e;</span><br><span class="line">            <span class="keyword">if</span> (slotToExpunge == staleSlot)</span><br><span class="line">                slotToExpunge = i;</span><br><span class="line">            cleanSomeSlots(expungeStaleEntry(slotToExpunge), len);</span><br><span class="line">            <span class="keyword">return</span>;</span><br><span class="line">        &#125;</span><br><span class="line"></span><br><span class="line">        <span class="keyword">if</span> (k == <span class="literal">null</span> &amp;&amp; slotToExpunge == staleSlot)   <span class="comment">// 途中又遇到脏槽</span></span><br><span class="line">            slotToExpunge = i;</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    <span class="comment">// ③ 没找到 key：原位放入新 Entry</span></span><br><span class="line">    tab[staleSlot].value = <span class="literal">null</span>;</span><br><span class="line">    tab[staleSlot] = <span class="keyword">new</span> <span class="title class_">Entry</span>(key, value);</span><br><span class="line"></span><br><span class="line">    <span class="keyword">if</span> (slotToExpunge != staleSlot)</span><br><span class="line">        cleanSomeSlots(expungeStaleEntry(slotToExpunge), len);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><strong>第一步，向前找起点。</strong> 从 <code>staleSlot</code> 用 <code>prevIndex</code> 往前逐个看，只要槽位非空就继续，碰到脏槽就把 <code>slotToExpunge</code> 更新成那个位置，碰到空槽就停。产出是「本 run 里最靠前的那个脏槽」。</p>
+<p><strong>第二步，向后找目标 key。</strong> 从 <code>staleSlot</code> 用 <code>nextIndex</code> 往后走，直到找到 key 相等的条目、或撞到空槽为止。途中每遇到一个脏槽，都做一次判断：</p>
+<blockquote>
+<p><code>slotToExpunge</code> 还等于 <code>staleSlot</code> → 说明向前没找到脏槽、这里也还没记过，把当前这个脏槽记为起点；不相等 → 说明前面已经记过更靠前的，不动。</p>
+</blockquote>
+<p>所以起点只会被更新一次，记的始终是最靠前的那个脏槽。判断方式只有一句：<code>slotToExpunge</code> 仍等于 <code>staleSlot</code> 时更新，不等时不动。向前扫描决定初始值，向后扫描只在起点还没被动过时补一次。</p>
+<p><img src="/img/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/threadlocal-expunge-start.png" alt="找起点：向前扫一次，向后每遇脏槽判一次"></p>
+<p><strong>情况 A：找到了同一个 key（更新）。</strong> 源码做三件事：更新 value、把当前条目与 <code>staleSlot</code> 交换、清理。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">e.value = value;</span><br><span class="line">tab[i] = tab[staleSlot];   <span class="comment">// 脏条目挪到 i</span></span><br><span class="line">tab[staleSlot] = e;        <span class="comment">// 目标条目放到 staleSlot</span></span><br><span class="line"><span class="keyword">if</span> (slotToExpunge == staleSlot) slotToExpunge = i;</span><br><span class="line">cleanSomeSlots(expungeStaleEntry(slotToExpunge), len);</span><br></pre></td></tr></table></figure>
+
+<p>交换的作用是让目标条目在探测链上往前挪一步：它本来在 <code>i</code>，比 <code>staleSlot</code> 靠后，说明是当年探测才落到这里的；换到 <code>staleSlot</code> 之后，后续查找少走几格。</p>
+<p>紧跟的这句 <code>if</code> 负责正确性。交换之后，<code>staleSlot</code> 上已经是有效条目，脏条目被挪到了 <code>i</code>；而 <code>expungeStaleEntry</code> 的第一件事是<strong>无条件</strong>清空传入的槽位（<code>tab[staleSlot].value = null; tab[staleSlot] = null; size--</code>），它假定传进来的位置就是脏槽。起点如果还停在 <code>staleSlot</code>，就会把刚更新好的有效条目直接删掉，<code>size</code> 也跟着减错。所以起点必须同步改成 <code>i</code>。</p>
+<p><img src="/img/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/threadlocal-set-stale.png" alt="set 遇到脏槽时的两条处理路径、起点变更与清理范围"></p>
+<p><strong>情况 B：一路走到空槽也没找到（插入）。</strong> 新 Entry 直接放进 <code>staleSlot</code>，不做交换：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">tab[staleSlot].value = <span class="literal">null</span>;</span><br><span class="line">tab[staleSlot] = <span class="keyword">new</span> <span class="title class_">Entry</span>(key, value);</span><br><span class="line"><span class="keyword">if</span> (slotToExpunge != staleSlot)</span><br><span class="line">    cleanSomeSlots(expungeStaleEntry(slotToExpunge), len);</span><br></pre></td></tr></table></figure>
+
+<p>为什么原位放就行？<code>staleSlot</code> 本来就是脏槽，用新 Entry 把它顶掉，这一段探测链没有产生新的空洞，不需要搬移。这也是插入路径不交换的原因。</p>
+<p><strong>两条路径的清理差异</strong>，是这段代码里最容易漏的一点：</p>
+<table>
+<thead>
+<tr>
+<th>路径</th>
+<th>脏槽数量</th>
+<th>要不要执行区间清理</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>插入</td>
+<td>只有 <code>staleSlot</code> 一个</td>
+<td><strong>不清理</strong></td>
+<td>脏槽被新 Entry 原位替换，表里已经没有脏数据</td>
+</tr>
+<tr>
+<td>插入</td>
+<td>还有别的脏槽</td>
+<td>清理，起点在别处</td>
+<td>那些脏槽还在</td>
+</tr>
+<tr>
+<td>更新</td>
+<td>只有 <code>staleSlot</code> 一个</td>
+<td><strong>必须清理</strong></td>
+<td>交换后脏条目被挪到 <code>i</code>，仍然留在表里</td>
+</tr>
+<tr>
+<td>更新</td>
+<td>还有别的脏槽</td>
+<td>清理，起点在别处</td>
+<td>同上，且不止一个</td>
+</tr>
+</tbody></table>
+<p>所以「插入可以不清理」的前提是「脏槽恰好只有一个、且就是被顶掉的那个」；一旦还有别的脏槽，或者走的是更新路径，清理都不能省。</p>
+<h3 id="4-6-区间清理：expungeStaleEntry"><a href="#4-6-区间清理：expungeStaleEntry" class="headerlink" title="4.6 区间清理：expungeStaleEntry"></a>4.6 区间清理：expungeStaleEntry</h3><p><code>expungeStaleEntry(int staleSlot)</code>——传入一个起点，先把该槽清掉，然后<strong>向后</strong>一直处理，直到遇到 <code>null</code> 格子为止。三种格子三种处理：</p>
+<table>
+<thead>
+<tr>
+<th>遇到的格子</th>
+<th>怎么处理</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Entry 且 <code>key == null</code>（脏槽）</td>
+<td>value 置 null、槽位置 null、<code>size--</code>，继续往后</td>
+</tr>
+<tr>
+<td>Entry 且 key 还在</td>
+<td><strong>一律重算理想槽位</strong> <code>k.threadLocalHashCode &amp; (len - 1)</code>；如果算出来的位置和当前下标不一致，就从理想位置按开放寻址往后找第一个空槽，把它搬过去</td>
+</tr>
+<tr>
+<td>空槽（<code>tab[i] == null</code>）</td>
+<td><strong>终止循环</strong>，返回这个下标</td>
+</tr>
+</tbody></table>
+<p>返回的正是「起点之后第一个空槽的下标」。这个返回值不是顺手写的——它是启发式清理的续扫起点，也标出了「清理范围止于本 run 末尾」这条边界。</p>
+<p>为什么保留的条目也要重算位置？因为前面清掉的脏槽会在数组上留下空洞，而开放寻址的查找遇到空槽就停。如果不清空槽后面的条目重新安置，那些原本靠探测链才落到这里、理想位置更靠前的条目，从此就查不到了——查找在空洞处提前结束，数据明明在表里却取不出来。</p>
+<p>所以这一步的作用是<strong>保证查找路径仍然连续</strong>，而不仅仅把条目搬得更整齐。少了它，表会变成「数据还在、但查不到」的残局。</p>
+<p><img src="/img/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/threadlocal-expunge-move.png" alt="区间清理：清掉脏槽后，把错位的条目搬回理想位置"></p>
+<h3 id="4-7-启发式清理：cleanSomeSlots"><a href="#4-7-启发式清理：cleanSomeSlots" class="headerlink" title="4.7 启发式清理：cleanSomeSlots"></a>4.7 启发式清理：cleanSomeSlots</h3><p><code>cleanSomeSlots(int i, int n)</code>——从 <code>i</code> 的下一个槽位开始，按对数级的次数抽查，<strong>不做全表扫描</strong>。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">private</span> <span class="type">boolean</span> <span class="title function_">cleanSomeSlots</span><span class="params">(<span class="type">int</span> i, <span class="type">int</span> n)</span> &#123;</span><br><span class="line">    <span class="type">boolean</span> <span class="variable">removed</span> <span class="operator">=</span> <span class="literal">false</span>;</span><br><span class="line">    Entry[] tab = table;</span><br><span class="line">    <span class="type">int</span> <span class="variable">len</span> <span class="operator">=</span> tab.length;</span><br><span class="line">    <span class="keyword">do</span> &#123;</span><br><span class="line">        i = nextIndex(i, len);</span><br><span class="line">        <span class="type">Entry</span> <span class="variable">e</span> <span class="operator">=</span> tab[i];</span><br><span class="line">        <span class="keyword">if</span> (e != <span class="literal">null</span> &amp;&amp; e.get() == <span class="literal">null</span>) &#123;</span><br><span class="line">            n = len;</span><br><span class="line">            removed = <span class="literal">true</span>;</span><br><span class="line">            i = expungeStaleEntry(i);</span><br><span class="line">        &#125;</span><br><span class="line">    &#125; <span class="keyword">while</span> ((n &gt;&gt;&gt;= <span class="number">1</span>) != <span class="number">0</span>);</span><br><span class="line">    <span class="keyword">return</span> removed;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>三个要点：</p>
+<ul>
+<li><strong>循环是 do-while</strong>，<code>n</code> 先参与本轮判断后才右移。所以一路没发现脏槽时，实际检查次数是 <code>⌊log2 n⌋ + 1</code>。<code>n = 64</code> 时是 7 次：64 → 32 → 16 → 8 → 4 → 2 → 1 → 0，每移一次都对应一轮已经执行过的检查。</li>
+<li><strong>发现脏槽会把预算重置</strong>：<code>n = len</code>。也就是说，一旦确认这一带还有脏数据，后续扫描次数会立刻放大，不存在固定的最大次数。</li>
+<li><strong><code>n</code> 取多少看调用点</strong>：<code>set()</code> 正常插入后传的是 <code>sz</code>（当前条目数）；<code>replaceStaleEntry()</code> 末尾传的是 <code>len</code>（数组长度）。源码注释里明确写了这个区别。</li>
+</ul>
+<p>所以复杂度要分两段说：<strong>没有发现脏槽时，启发式清理的扫描预算是对数级的（<code>O(log n)</code>）；一旦发现脏槽，实际执行成本还取决于区间清理扫过的范围以及后续预算重置的情况，可能远高于 <code>O(log n)</code>。</strong> 只记一句「对数级」会低估最坏情况，写死一个具体次数则会低估正常情况，两头都不对。</p>
+<p><img src="/img/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/threadlocal-cleanup-budget.png" alt="启发式清理：预算按 n 右移递减，撞到脏槽后重置"></p>
+<h3 id="4-8-get-与-remove-的差异"><a href="#4-8-get-与-remove-的差异" class="headerlink" title="4.8 get 与 remove 的差异"></a>4.8 get 与 remove 的差异</h3><p><strong><code>get()</code></strong> 要分成两层看，这里最容易说错。</p>
+<p><code>ThreadLocalMap.getEntry()</code> 找不到 key 时会进 <code>getEntryAfterMiss()</code>：沿探测链往后走，途中撞到脏槽就地调一次 <code>expungeStaleEntry</code>，然后继续。它不做起点搜索，也不调启发式清理——读操作要快，没必要为清理多跑一轮。撞到 <code>null</code> 仍没找到，<code>getEntry</code> 返回 null。</p>
+<p>注意这里只能走「一个 run」：开放寻址遇到 <code>null</code> 就停，而两个 run 之间正好由一个 <code>null</code> 槽隔开，所以一次 <code>getEntryAfterMiss()</code> 不可能跨过 <code>null</code> 去清下一段。</p>
+<p>但<strong>ThreadLocal.get() 拿到 null 不等于返回 null</strong>：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> T <span class="title function_">get</span><span class="params">()</span> &#123;</span><br><span class="line">    <span class="type">Thread</span> <span class="variable">t</span> <span class="operator">=</span> Thread.currentThread();</span><br><span class="line">    <span class="type">ThreadLocalMap</span> <span class="variable">map</span> <span class="operator">=</span> getMap(t);</span><br><span class="line">    <span class="keyword">if</span> (map != <span class="literal">null</span>) &#123;</span><br><span class="line">        ThreadLocalMap.<span class="type">Entry</span> <span class="variable">e</span> <span class="operator">=</span> map.getEntry(<span class="built_in">this</span>);</span><br><span class="line">        <span class="keyword">if</span> (e != <span class="literal">null</span>) <span class="keyword">return</span> (T) e.value;</span><br><span class="line">    &#125;</span><br><span class="line">    <span class="keyword">return</span> setInitialValue();   <span class="comment">// ← 表里没有这个 key 时走这里</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><code>setInitialValue()</code> 会调 <code>initialValue()</code> 取初值，<strong>并把这个值写回表里、创建一个新的 Entry</strong>——即使默认的 <code>initialValue()</code> 返回 null，这个过程照样发生，表里照样多一条 value 为 null 的 Entry。所以「没 set 过就 get 到 null」这个直觉在结果上成立，但<strong>不代表什么都没做</strong>；重写 <code>initialValue()</code> 或用 <code>withInitial()</code> 只是把初值从 null 换成别的，建条目的动作是一样的。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">ThreadLocal&lt;Integer&gt; local = ThreadLocal.withInitial(() -&gt; <span class="number">10</span>);</span><br><span class="line">System.out.println(local.get());   <span class="comment">// 10，并且此时表里已经有 Entry 了</span></span><br><span class="line">local.set(<span class="number">20</span>);</span><br><span class="line">local.remove();</span><br><span class="line">System.out.println(local.get());   <span class="comment">// 10，remove 之后重新走初始化</span></span><br></pre></td></tr></table></figure>
+
+<p>最后那行值得记：<code>remove()</code> 之后 <code>get()</code> 会<strong>重新执行</strong> <code>initialValue()</code>。反过来，线程池复用线程时 <code>initialValue()</code> 不会重新生效：Entry 一直在，<code>get()</code> 根本没走到初始化分支。</p>
+<p><strong><code>remove()</code></strong> 也按开放寻址往后找，但<strong>路过脏槽时不清理</strong>，只比对 key。找到目标后先 <code>e.clear()</code>（把弱引用的 key 置 null），再从<strong>这个位置</strong>调一次 <code>expungeStaleEntry</code>。</p>
+<p>所以 <code>remove</code> 和 <code>get</code> 的清理力度谁更大，没有固定答案：<code>get</code> 可能在查询过程中触发区间清理，<code>remove</code> 则在找到目标 Entry 之后触发区间清理。两者的实际清理范围都取决于触发位置——目标条目正好在理想槽位、后面紧跟 <code>null</code> 时，实际就只清了自己这一格。</p>
+<h3 id="4-9-全表清理与扩容阈值"><a href="#4-9-全表清理与扩容阈值" class="headerlink" title="4.9 全表清理与扩容阈值"></a>4.9 全表清理与扩容阈值</h3><p>第三层是全表清理，发生在 <code>rehash()</code> 里。它先调 <code>expungeStaleEntries()</code> 把整个数组遍历一遍，对每个脏槽调一次区间清理，然后才判断要不要扩容。</p>
+<p>这里有两个阈值，很容易混成一个：</p>
+<table>
+<thead>
+<tr>
+<th>阈值</th>
+<th>表达式</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>threshold</code></td>
+<td><code>len * 2 / 3</code></td>
+<td>触发 <code>rehash()</code> 的判断线，约容量的 2&#x2F;3</td>
+</tr>
+<tr>
+<td><code>threshold - threshold / 4</code></td>
+<td>约 <code>len / 2</code></td>
+<td>已经进了 <code>rehash()</code>、清完全表脏槽之后，判断要不要真正 <code>resize()</code> 的线，约容量的 1&#x2F;2</td>
+</tr>
+</tbody></table>
+<p>后一条更严格，是因为全表清理本身就可能腾出一批空槽——如果清完发现占用已经降到一半以下，就不必扩容了。</p>
+<h3 id="4-10-自动清理对-static-final-的局限"><a href="#4-10-自动清理对-static-final-的局限" class="headerlink" title="4.10 自动清理对 static final 的局限"></a>4.10 自动清理对 static final 的局限</h3><p>三层清理识别脏槽的唯一条件都是 <code>e.get() == null</code>。现在可以把结论说准：</p>
+<p><strong>对于始终保持强可达的 ThreadLocal 实例（典型的 <code>static final</code>），JDK 无法通过 key 失效来判断它的 value 是否已经超出业务生命周期，因此不能依赖脏槽自动清理机制来回收这个 value。</strong></p>
+<p>但这句话不等于「调用它完全不会触发清理」。要分清两件事：</p>
+<table>
+<thead>
+<tr>
+<th>问题</th>
+<th>答案</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>这个 <code>static final</code> 实例自己的 Entry 能被自动识别成脏槽吗</td>
+<td>不能。key 永远强可达，<code>e.get()</code> 永远不为 null</td>
+</tr>
+<tr>
+<td>调用它的 <code>get</code> &#x2F; <code>set</code> &#x2F; <code>remove</code> 会不会清理<strong>别的</strong>失效条目</td>
+<td>会。探测途中撞到其他 <code>static</code> 生命周期已结束的 ThreadLocal 留下的脏槽，照样会清</td>
+</tr>
+<tr>
+<td>调用它的 <code>remove()</code> 能清掉自己吗</td>
+<td>能，而且这是唯一可靠的方式——<code>remove()</code> 不依赖 key 失效，它主动 <code>e.clear()</code> 再清整段</td>
+</tr>
+</tbody></table>
+<p>所以 <code>finally &#123; remove(); &#125;</code> 仍然是唯一可靠路径，理由要说对：<strong>JDK 的清理机制无法替你判断「这个 value 的业务生命周期结束了没有」</strong>——这件事只有你自己知道，也只有 <code>remove()</code> 能告诉它。</p>
+<p>这套清理本质上是<strong>补救措施</strong>，替代不了主动 <code>remove()</code>：弱引用只提供一个可识别的标记，标记不出现，清理就不会发生。</p>
+<p><strong>抛出问题</strong>：同一线程内的问题到此闭合了。但真实需求里还有一类：任务被丢给子线程执行，子线程也要读到父线程的 <code>traceId</code> 和 <code>userId</code>。ThreadLocal 的作用域写死了是「一个线程」，跨线程这条路怎么走？</p>
+<hr>
+<h2 id="五、跨线程上下文传递：InheritableThreadLocal-与-TTL"><a href="#五、跨线程上下文传递：InheritableThreadLocal-与-TTL" class="headerlink" title="五、跨线程上下文传递：InheritableThreadLocal 与 TTL"></a>五、跨线程上下文传递：InheritableThreadLocal 与 TTL</h2><p><strong>先给结论</strong>：JDK 的 <code>InheritableThreadLocal</code> 只在 <code>new Thread()</code> 那一刻拷贝一次；线程池的工作线程通常会跨任务复用，所以它在线程池里基本失效。要在线程池里传上下文，靠的是「提交时捕获、执行前重放、结束后还原」这套包装，阿里开源的 <code>TransmittableThreadLocal</code> 就是它的现成实现。</p>
+<h3 id="5-1-典型场景：并行查询与上下文透传"><a href="#5-1-典型场景：并行查询与上下文透传" class="headerlink" title="5.1 典型场景：并行查询与上下文透传"></a>5.1 典型场景：并行查询与上下文透传</h3><p>支付前要根据 <code>userId</code> 同时查积分、会员等级、用户类型。三个查询互不依赖，于是丢给线程池并行跑，最后汇总。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">UserInfo</span> <span class="variable">user</span> <span class="operator">=</span> UserContext.get();                          <span class="comment">// 主线程拿得到</span></span><br><span class="line">pool.submit(() -&gt; pointService.query(UserContext.get()));   <span class="comment">// 子线程里这一句多半拿不到</span></span><br></pre></td></tr></table></figure>
+
+<p>到这里出现了两个问题：</p>
+<ol>
+<li>线程复用带来的内存滞留和污染——第三章的 <code>remove()</code> 已经解决；</li>
+<li>跨线程的上下文传递——如果全靠方法参数把用户信息一层层传给子线程，参数一多代码就非常冗杂。</li>
+</ol>
+<p>第二个问题需要专门的机制。</p>
+<h3 id="5-2-InheritableThreadLocal-的实现机制"><a href="#5-2-InheritableThreadLocal-的实现机制" class="headerlink" title="5.2 InheritableThreadLocal 的实现机制"></a>5.2 InheritableThreadLocal 的实现机制</h3><p>要让子线程拿到父线程的值，JDK 的思路是给 <code>Thread</code> 再加一套容器。<code>Thread</code> 对象上有<strong>两套</strong>：<code>threadLocals</code> 和 <code>inheritableThreadLocals</code>。</p>
+<p><code>InheritableThreadLocal</code> 没有额外的构造参数，它做的是方法重写：<code>InheritableThreadLocal.java</code> 整个类只有三个方法。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">InheritableThreadLocal</span>&lt;T&gt; <span class="keyword">extends</span> <span class="title class_">ThreadLocal</span>&lt;T&gt; &#123;</span><br><span class="line">    <span class="keyword">protected</span> T <span class="title function_">childValue</span><span class="params">(T parentValue)</span> &#123;</span><br><span class="line">        <span class="keyword">return</span> parentValue;                       <span class="comment">// 默认原样返回</span></span><br><span class="line">    &#125;</span><br><span class="line">    ThreadLocalMap <span class="title function_">getMap</span><span class="params">(Thread t)</span> &#123;</span><br><span class="line">        <span class="keyword">return</span> t.inheritableThreadLocals;         <span class="comment">// ← 读写指向另一张表</span></span><br><span class="line">    &#125;</span><br><span class="line">    <span class="keyword">void</span> <span class="title function_">createMap</span><span class="params">(Thread t, T firstValue)</span> &#123;</span><br><span class="line">        t.inheritableThreadLocals = <span class="keyword">new</span> <span class="title class_">ThreadLocalMap</span>(<span class="built_in">this</span>, firstValue);</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><code>ThreadLocal</code> 内部的 <code>set</code> &#x2F; <code>get</code> &#x2F; <code>remove</code> 全都通过 <code>getMap(t)</code> 拿表。子类把 <code>getMap()</code> 和 <code>createMap()</code> 这两个方法一重写，同一个实例的所有操作就自动改到 <code>inheritableThreadLocals</code> 上了——这是一个很典型的「用方法重写改变父类内部行为」的例子，父类一行没改，行为整个换掉。</p>
+<p>创建子线程时，<code>Thread</code> 的构造方法里会调 <code>ThreadLocal.createInheritedMap()</code>，把<strong>父线程</strong>的 <code>inheritableThreadLocals</code> 整张表复制一份给新建的子线程。</p>
+<p><strong>默认情况下</strong>这是浅拷贝：key 相同，value 指向同一个对象，不会重新复制一份。</p>
+<p>这带来一个必须想清楚的后果：<strong>子线程和父线程操作的是同一个实例。</strong> 子线程改它，父线程看得见；两边同时写，还可能把容器内部结构写坏。</p>
+<p>对业务来说有两种截然不同的结果：</p>
+<ul>
+<li><strong>要的就是共享</strong>：传一个只读配置、一个不可变对象，浅拷贝最省事，也不会有并发问题；</li>
+<li><strong>不希望共享</strong>：传的是 <code>List</code>、<code>Map</code>、可变 DTO，子线程一改，父线程的状态跟着变，甚至因为并发写让结构错乱。</li>
+</ul>
+<p>如果属于第二种，就要重写 <code>childValue(parentValue)</code>，在拷贝时生成一个独立对象（比如 <code>new ArrayList&lt;&gt;(parentValue)</code>），让每个子线程拿到自己的副本。默认实现只是 <code>return parentValue</code>，等于把「要不要隔离」这个决定留给使用者。</p>
+<p>这套机制（<code>@since 1.2</code>）在 <code>new Thread()</code> 场景下工作得很好——创建动作发生在父线程里，而且发生在 <code>set</code> 之后，拷贝时机和使用时机正好对得上。</p>
+<h3 id="5-3-在线程池中失效的原因"><a href="#5-3-在线程池中失效的原因" class="headerlink" title="5.3 在线程池中失效的原因"></a>5.3 在线程池中失效的原因</h3><p>线程池的工作线程通常会跨任务复用：Worker 创建之后，每次提交只是把一个 <code>Runnable</code> 塞进队列，由<strong>已经存在</strong>的线程取出来执行——不会再触发任何一次拷贝。</p>
+<p>Worker 的创建时机也不止一个：池初始化或第一次提交任务时会创建；之后遇到队列满而扩容、或者某个 Worker 因异常终止被补建，同样会创建新线程。<strong>每一次创建的瞬间都会做一次继承拷贝，而拷贝的「父线程」是当时创建它的那个线程</strong>——可能是应用启动线程，也可能是碰巧触发扩容的某个业务线程。无论是哪一个，都跟「此刻处理这个请求的线程」无关。</p>
+<p>结果有两种表现，取决于这个工作线程上有没有残留：</p>
+<ul>
+<li>表里从来没放过这个 key → <code>get()</code> 返回 null（或走 <code>initialValue()</code>）；</li>
+<li>表里有上一轮留下的值 → 拿到一份<strong>过期的、甚至属于别人的</strong>上下文。</li>
+</ul>
+<p>第二种比第一种危险得多，而且它正是第三章那个污染问题在继承场景下的重演。</p>
+<p>出现这种结果，是因为<strong>线程创建时拷贝一次的机制，和线程被任务反复复用的生命周期对不上</strong>。<code>InheritableThreadLocal</code> 隐含的假设是「线程和任务同时诞生」，线程池打破的正是这一点。</p>
+<p><img src="/img/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/inherit-threadlocal-pool.png" alt="new Thread 能拿到、线程池拿不到：差别只在拷贝发生的那一刻"></p>
+<h3 id="5-4-TTL-的三步机制"><a href="#5-4-TTL-的三步机制" class="headerlink" title="5.4 TTL 的三步机制"></a>5.4 TTL 的三步机制</h3><p>原生机制失效的根源是「拷贝绑死在创建线程的那一刻」。既然问题在时机，那就把拷贝从创建时刻挪到任务提交时刻——这正是 TTL 的思路。阿里开源的 <code>transmittable-thread-local</code> 把「值」和「线程」解耦，整体分三步：</p>
+<table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>在哪个线程执行</th>
+<th>做什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Capture 捕获</td>
+<td>提交任务的父线程</td>
+<td>遍历<strong>当前线程维护的 TTL 实例集合</strong>，把这些变量的当前值抓成一份上下文快照</td>
+</tr>
+<tr>
+<td>Replay 重放</td>
+<td>执行任务的工作线程</td>
+<td>先把工作线程自己原本的 TTL 上下文备份起来，再把父线程快照里的值全部 set 进来，快照里没有的多余变量一并清掉</td>
+</tr>
+<tr>
+<td>Restore 恢复</td>
+<td>工作线程，<code>finally</code> 块</td>
+<td>把上下文还原成第二步备份的那份原值</td>
+</tr>
+</tbody></table>
+<p><img src="/img/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/ttl-capture-replay-restore.png" alt="TTL 的三步：捕获、重放、还原，各在哪一侧执行"></p>
+<p>第一步的措辞要准确：TTL 2.x 用<strong>线程级的 holder</strong> 记录当前线程用过哪些 TTL 实例；这个 holder 本身基于 <code>InheritableThreadLocal</code>，内部用 <code>WeakHashMap</code> 管理实例，避免为了「记录谁用过」而把 TTL 实例自己钉住。</p>
+<p>和 JDK 原生比，关键差别是<strong>多了一个还原</strong>。原生的继承机制只负责「创建子线程时拷贝一次」，没有「用完把工作线程恢复原样」这一步——对一次性线程无所谓，但在跨任务复用的工作线程上，上一次任务留下的值就会带到下一次。</p>
+<h3 id="5-5-快照同样是浅拷贝"><a href="#5-5-快照同样是浅拷贝" class="headerlink" title="5.5 快照同样是浅拷贝"></a>5.5 快照同样是浅拷贝</h3><p>Capture 抓的是值的引用，不是对象副本，和 5.2 的浅拷贝是同一个道理：父线程与工作线程持有同一个对象，一边修改另一边看得见，并发写还会破坏容器内部结构。</p>
+<p>TTL 解决的是「上下文能不能传过去」，不是「传过去的对象是否线程安全」。需要独立副本时，同样要在创建 TTL 实例时指定复制逻辑。区别只在于：5.2 的拷贝发生在创建线程时，这里的快照发生在提交任务时。</p>
+<h3 id="5-6-Restore-的语义：还原而非清空"><a href="#5-6-Restore-的语义：还原而非清空" class="headerlink" title="5.6 Restore 的语义：还原而非清空"></a>5.6 Restore 的语义：还原而非清空</h3><p>这一步最容易被读成「线程归还线程池时干干净净」，其实不是。Restore 的职责是<strong>把上下文恢复到 Replay 之前的状态</strong>，而不是把工作线程清空。</p>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>工作线程上的 user 值</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>任务提交前</td>
+<td><code>B</code>（工作线程自己原有的）</td>
+</tr>
+<tr>
+<td>Capture（父线程）</td>
+<td>抓到父线程快照 <code>A</code></td>
+</tr>
+<tr>
+<td>Replay</td>
+<td>备份 <code>B</code>，写入 <code>A</code></td>
+</tr>
+<tr>
+<td>任务执行期间</td>
+<td><code>A</code></td>
+</tr>
+<tr>
+<td>Restore</td>
+<td>还原回 <code>B</code></td>
+</tr>
+</tbody></table>
+<p>所以正确的结论是：<strong>TTL 保证本次任务传入的上下文不会在正常恢复后继续污染工作线程，但它不会自动修复工作线程原本就存在的污染。</strong> 如果业务代码自己绕过 TTL 往普通 <code>ThreadLocal</code> 里塞了脏数据，TTL 管不到，那个值会一直留在 <code>B</code> 的位置上。</p>
+<h3 id="5-7-两种接入方式与捕获时机"><a href="#5-7-两种接入方式与捕获时机" class="headerlink" title="5.7 两种接入方式与捕获时机"></a>5.7 两种接入方式与捕获时机</h3><ol>
+<li>引入依赖，用 <code>TransmittableThreadLocal</code> 替换原生 <code>ThreadLocal</code>，业务代码其余部分不用改；配合 <code>TtlExecutors.getTtlExecutorService(pool)</code> 包装线程池，或用 <code>TtlRunnable.get(task)</code> 包装任务。</li>
+<li>Java Agent 无侵入方式：在启动参数里挂 agent，类加载阶段对线程池相关类做字节码增强，自动织入上下文传递逻辑。业务代码不用感知 TTL 的存在，代价是实现复杂度和线上排查成本上升。</li>
+</ol>
+<p>关于第二种方式有个常见误解要澄清：<strong>挂上 Agent 不等于原来的普通 <code>ThreadLocal</code> 就自动支持跨线程传递了。</strong> Agent 替你省掉的是「手动包装线程池 &#x2F; 任务」这些改造动作，传递范围仍然只包括 <code>TransmittableThreadLocal</code> 类型的变量。存量代码里那些原生 <code>ThreadLocal</code> 不会自动被纳入，要么改成 TTL 类型，要么用 TTL 提供的扩展机制显式注册进来。</p>
+<p>用包装线程池的方式时，捕获发生在提交任务那一刻，符合直觉。但手动包装 <code>Runnable</code> 时，<strong>捕获时机是包装发生的那一刻，不是提交的那一刻</strong>：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">context.set(<span class="string">&quot;A&quot;</span>);</span><br><span class="line"><span class="type">Runnable</span> <span class="variable">wrapped</span> <span class="operator">=</span> TtlRunnable.get(task);   <span class="comment">// ← 快照在这里抓走，抓的是 A</span></span><br><span class="line">context.set(<span class="string">&quot;B&quot;</span>);</span><br><span class="line">pool.submit(wrapped);                        <span class="comment">// 任务实际拿到的仍是 A</span></span><br></pre></td></tr></table></figure>
+
+<p>同一个被包装对象重复提交时也要注意这点：默认快照是复用的，不会随每次提交重新抓。需要每次提交都重新捕获，就在每次提交前重新包装一次原始任务。</p>
+<p>TTL 的字节码增强细节、JDK 21 预览的 <code>ScopedValue</code>，本文不展开。</p>
+<h3 id="5-8-显式传参"><a href="#5-8-显式传参" class="headerlink" title="5.8 显式传参"></a>5.8 显式传参</h3><p>还有一种不依赖任何框架的办法：把上下文作为方法参数或任务构造参数传进去。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">pool.submit(() -&gt; pointService.query(userId, traceId));   <span class="comment">// 需要什么就传什么</span></span><br></pre></td></tr></table></figure>
+
+<p>上下文只有一两个值时，这条路比引一个框架更省心。真正需要 ThreadLocal 的场景是「调用链很深、中间各层根本不该知道这个值存在」——第一章那个 <code>traceId</code> 就是典型。</p>
+<p><strong>抛出问题</strong>：这一章和第三章的坑，都建立在同一句话上——「线程池的工作线程会跨任务复用」。这句话从头到尾都是当背景用的。线程池到底怎么创建线程、怎么取任务、参数怎么设？下一章补齐。</p>
+<hr>
+<h2 id="六、线程池的执行机制与线程生命周期"><a href="#六、线程池的执行机制与线程生命周期" class="headerlink" title="六、线程池的执行机制与线程生命周期"></a>六、线程池的执行机制与线程生命周期</h2><p>前面几章反复用到「Worker 早就建好了、而且会跨任务复用」这句话。这一章把它补全：线程为什么被复用、一个任务进来之后怎么走、线程什么时候退出。</p>
+<p><strong>先说为什么要复用线程。</strong> 每次都 <code>new Thread</code>，代价有三块：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 每个请求来一发</span></span><br><span class="line"><span class="keyword">new</span> <span class="title class_">Thread</span>(() -&gt; sendSms(order)).start();</span><br></pre></td></tr></table></figure>
+
+<ul>
+<li><strong>创建和销毁本身要钱</strong>：每个线程都要向操作系统申请栈空间（默认 512KB~1MB 不等，取决于平台、JVM 实现和 <code>-Xss</code> 配置）、初始化 JVM 内部结构，销毁时再回收一遍，中间还涉及内核态与用户态的切换。</li>
+<li><strong>数量会失控</strong>：压到 2000 QPS、每个任务跑 500ms，需要的并发线程数就是上千。几千个线程轮流被调度，上下文切换本身就会吃掉大量 CPU。</li>
+<li><strong>资源会被耗尽</strong>：创建到一定数量，就可能报 <code>OutOfMemoryError: unable to create new native thread</code>。注意这个错误的成因不只一种——地址空间&#x2F;栈内存、操作系统允许的线程数上限、进程的句柄与内存等资源限制，任何一项先到顶都会触发它，不能一律归因于「栈太大」。</li>
+</ul>
+<p><strong>定义</strong>：线程池由三样东西组成——<strong>任务队列</strong>（放还没轮到执行的任务）、<strong>一组循环取任务的工作线程</strong>（可复用）、<strong>一套超载处置规则</strong>（队列满了、线程也满了以后怎么办）。</p>
+<p><strong>边界</strong>：它解决的是「线程的创建销毁成本」和「并发数量控制」，不解决任务内部逻辑的线程安全问题，也不保证任务一定被执行（取决于拒绝策略）。</p>
+<p>除了省资源，还有两个常被忽略的价值：</p>
+<ul>
+<li><strong>可观测</strong>：活跃线程数、队列长度、已完成任务数都能读出来，接口慢的时候有据可查。</li>
+<li><strong>隔离舱</strong>：不同业务用不同池。慢的第三方调用把自己的池占满、触发自己的拒绝策略，不会把核心业务一起拖死——和船的隔离舱一个道理，一个舱进水，别的舱还能浮着。</li>
+</ul>
+<h3 id="6-1-任务的提交与分配流程"><a href="#6-1-任务的提交与分配流程" class="headerlink" title="6.1 任务的提交与分配流程"></a>6.1 任务的提交与分配流程</h3><p><code>ThreadPoolExecutor.execute()</code> 的主体是「三步分配」，但每一步之间还夹着对池状态的检查：</p>
+<table>
+<thead>
+<tr>
+<th>顺序</th>
+<th>判断</th>
+<th>动作</th>
+<th>不成立时</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td>当前线程数 &lt; <code>corePoolSize</code></td>
+<td>新建一个核心线程，直接拿这个任务当第一个任务跑</td>
+<td>进第 2 步</td>
+</tr>
+<tr>
+<td>2</td>
+<td>池处于 RUNNING，且队列还能入队</td>
+<td>任务入队，<strong>然后重新读一次状态</strong>（见下文二次检查）</td>
+<td>入队失败（满了）进第 3 步</td>
+</tr>
+<tr>
+<td>3</td>
+<td>线程数 &lt; <code>maximumPoolSize</code></td>
+<td>新建一个非核心线程来跑</td>
+<td>仍然失败 → 交给拒绝策略</td>
+</tr>
+</tbody></table>
+<p><strong>这个顺序反直觉，必须单独强调：先扩到核心线程数，然后入队，只有队列满了才会继续扩到最大线程数。</strong></p>
+<p>很多人以为线程池会「先加满线程，再加队列」，实际正好相反。这个设计的意图是：如果任务来得快、去得也快，让队列吸收一下就行，没必要为了一波瞬时高峰去创建一堆很快又要销毁的线程。</p>
+<p>代价是：<strong>用一个无界队列，<code>maximumPoolSize</code> 就等于废掉了</strong>——队列永远不满，第 3 步永远不会执行。</p>
+<p><img src="/img/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/pool-execute-flow.png" alt="一个任务进来后按什么顺序找线程"></p>
+<p>举个具体例子，<code>new ThreadPoolExecutor(2, 4, 60L, TimeUnit.SECONDS, new ArrayBlockingQueue&lt;&gt;(100))</code>。<strong>这里的编号是一个假设下的推演：假定整个提交过程中没有任何任务执行完、也没有任何任务出队</strong>，否则提交第几个任务触发扩容是不固定的。</p>
+<table>
+<thead>
+<tr>
+<th>提交第几个任务</th>
+<th>在核心容量的线程数</th>
+<th>队列任务数</th>
+<th>超出核心容量的线程</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>第 1 个</td>
+<td>1</td>
+<td>0</td>
+<td>0</td>
+<td>建核心线程执行</td>
+</tr>
+<tr>
+<td>第 2 个</td>
+<td>2</td>
+<td>0</td>
+<td>0</td>
+<td>建核心线程执行</td>
+</tr>
+<tr>
+<td>第 3 个</td>
+<td>2（已满）</td>
+<td>1</td>
+<td>0</td>
+<td>入队</td>
+</tr>
+<tr>
+<td>第 102 个</td>
+<td>2</td>
+<td>100（已满）</td>
+<td>0</td>
+<td>队列刚好满</td>
+</tr>
+<tr>
+<td>第 103 个</td>
+<td>2</td>
+<td>100</td>
+<td>1</td>
+<td>队列满，扩一个非核心线程</td>
+</tr>
+<tr>
+<td>第 104 个</td>
+<td>2</td>
+<td>100</td>
+<td>2</td>
+<td>达到 <code>maximumPoolSize</code></td>
+</tr>
+<tr>
+<td>第 105 个</td>
+<td>2</td>
+<td>100</td>
+<td>2</td>
+<td>线程和队列都满，走拒绝策略</td>
+</tr>
+</tbody></table>
+<p>最多能同时容纳 <code>2 + 100 + 2 = 104</code> 个任务：两个核心线程手上各一个，队列里 100 个，再加两个非核心线程在跑。</p>
+<h4 id="二次检查：入队成功不等于任务一定会被执行"><a href="#二次检查：入队成功不等于任务一定会被执行" class="headerlink" title="二次检查：入队成功不等于任务一定会被执行"></a>二次检查：入队成功不等于任务一定会被执行</h4><p>上面三步如果只看表面，会漏掉一段关键的并发处理。</p>
+<p>设想这样的时序：线程 A 判断池还在 RUNNING，正准备把任务塞进队列；同一时刻线程 B 调用了 <code>shutdown()</code>。等 A 真正完成入队时，池已经不是 RUNNING 了——这个任务被塞进了一个「不再接收新任务」的队列。</p>
+<p>所以源码在 <code>workQueue.offer(command)</code> 返回 true 之后，会<strong>重新读一次 ctl</strong>，做两件事：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">if</span> (isRunning(c) &amp;&amp; workQueue.offer(command)) &#123;</span><br><span class="line">    <span class="type">int</span> <span class="variable">recheck</span> <span class="operator">=</span> ctl.get();</span><br><span class="line">    <span class="keyword">if</span> (!isRunning(recheck) &amp;&amp; remove(command))</span><br><span class="line">        reject(command);                 <span class="comment">// 情况一：入队后池已关闭 → 把任务撤回来，走拒绝</span></span><br><span class="line">    <span class="keyword">else</span> <span class="keyword">if</span> (workerCountOf(recheck) == <span class="number">0</span>)</span><br><span class="line">        addWorker(<span class="literal">null</span>, <span class="literal">false</span>);          <span class="comment">// 情况二：队列里有任务，但一个 Worker 都没有 → 补一个</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<ul>
+<li><strong>情况一</strong>：入队之后发现池已经不在 RUNNING，就把刚入队的任务 <code>remove</code> 掉再走拒绝流程。否则会出现「池已经关闭，却还在悄悄接收新任务」。</li>
+<li><strong>情况二</strong>：入队成功，但当前 Worker 数为 0。这时的队列里有任务却没人执行——如果不补一个 Worker，这些任务就会一直躺着。所以这里补建一个线程（注意传 <code>null</code> 任务，只是让它去队列里取活）。</li>
+</ul>
+<p>第二种情况不是理论上的边角：核心线程开了 <code>allowCoreThreadTimeOut</code> 之后线程可能全部超时退出，而队列里还有积压，这个检查就是兜底。</p>
+<h4 id="ctl：一个-int-装两样东西"><a href="#ctl：一个-int-装两样东西" class="headerlink" title="ctl：一个 int 装两样东西"></a>ctl：一个 int 装两样东西</h4><p>上面反复出现 <code>ctl</code>、<code>runStateOf(c)</code>、<code>workerCountOf(c)</code>，这里给一个够用的认识，不往下钻位运算。</p>
+<p><code>ctl</code> 是一个 <code>AtomicInteger</code>，<strong>一个 int 同时装两样东西</strong>：</p>
+<ul>
+<li>高 3 位：线程池的运行状态；</li>
+<li>低 29 位：当前 Worker 数量。</li>
+</ul>
+<p>状态和计数塞在同一个变量里，好处是「读状态」和「读线程数」永远来自同一次 CAS 结果，不会出现读到一半被别人改掉的情况——这也是上面二次检查能一次 <code>ctl.get()</code> 就判断两件事的原因。</p>
+<p>五种状态一条线推进，不会回退：</p>
+<table>
+<thead>
+<tr>
+<th>状态</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>RUNNING</code></td>
+<td>正常接收任务，也处理队列里的任务</td>
+</tr>
+<tr>
+<td><code>SHUTDOWN</code></td>
+<td>不再接收新任务，但队列里的任务会继续做完（<code>shutdown()</code> 的落点）</td>
+</tr>
+<tr>
+<td><code>STOP</code></td>
+<td>不接收新任务、不处理队列、中断正在执行的任务（<code>shutdownNow()</code> 的落点）</td>
+</tr>
+<tr>
+<td><code>TIDYING</code></td>
+<td>所有任务都已结束、Worker 数为 0，准备执行 <code>terminated()</code> 回调</td>
+</tr>
+<tr>
+<td><code>TERMINATED</code></td>
+<td><code>terminated()</code> 已执行完毕</td>
+</tr>
+</tbody></table>
+<p><code>terminated()</code> 是 <code>ThreadPoolExecutor</code> 留出的一个空实现钩子：池彻底终止时会调用它，子类可以重写，用来做资源释放、状态上报或通知等待方。<code>TIDYING</code> 就是这个回调执行前的过渡状态，<code>TERMINATED</code> 表示它已经执行完。</p>
+<p><code>getTask()</code> 里那句 <code>rs &gt;= SHUTDOWN &amp;&amp; (rs &gt;= STOP || workQueue.isEmpty())</code> 就完全建立在这个大小顺序上：<code>&gt;= SHUTDOWN</code> 表示「已经不给新任务了」，其中 <code>&gt;= STOP</code> 连队列也不管了。</p>
+<h3 id="6-2-线程复用：Worker-的任务循环"><a href="#6-2-线程复用：Worker-的任务循环" class="headerlink" title="6.2 线程复用：Worker 的任务循环"></a>6.2 线程复用：Worker 的任务循环</h3><p>线程池的「复用」，落到代码上就是：<strong>线程跑完一个任务不退出，回到一个循环里继续从队列取下一个。</strong></p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// runWorker(Worker w) 是 ThreadPoolExecutor 的方法，</span></span><br><span class="line"><span class="comment">// Worker.run() 里只做一件事：runWorker(this)</span></span><br><span class="line"><span class="keyword">while</span> (task != <span class="literal">null</span> || (task = getTask()) != <span class="literal">null</span>) &#123;</span><br><span class="line">    <span class="comment">// 执行任务</span></span><br><span class="line">    task.run();</span><br><span class="line">    task = <span class="literal">null</span>;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><code>getTask()</code> 决定了「这个线程是继续干，还是被淘汰」：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">private</span> Runnable <span class="title function_">getTask</span><span class="params">()</span> &#123;</span><br><span class="line">    <span class="type">boolean</span> <span class="variable">timedOut</span> <span class="operator">=</span> <span class="literal">false</span>;</span><br><span class="line">    <span class="keyword">for</span> (;;) &#123;</span><br><span class="line">        <span class="type">int</span> <span class="variable">c</span> <span class="operator">=</span> ctl.get();</span><br><span class="line">        <span class="type">int</span> <span class="variable">rs</span> <span class="operator">=</span> runStateOf(c);</span><br><span class="line"></span><br><span class="line">        <span class="comment">// 池已经关闭，且（正在停止 或 队列已空）→ 这个线程可以退了</span></span><br><span class="line">        <span class="keyword">if</span> (rs &gt;= SHUTDOWN &amp;&amp; (rs &gt;= STOP || workQueue.isEmpty())) &#123;</span><br><span class="line">            decrementWorkerCount();</span><br><span class="line">            <span class="keyword">return</span> <span class="literal">null</span>;</span><br><span class="line">        &#125;</span><br><span class="line"></span><br><span class="line">        <span class="type">int</span> <span class="variable">wc</span> <span class="operator">=</span> workerCountOf(c);</span><br><span class="line"></span><br><span class="line">        <span class="comment">// 核心线程也允许超时，或者当前线程数已经超过核心线程数 → 需要限时取任务</span></span><br><span class="line">        <span class="type">boolean</span> <span class="variable">timed</span> <span class="operator">=</span> allowCoreThreadTimeOut || wc &gt; corePoolSize;</span><br><span class="line"></span><br><span class="line">        <span class="keyword">if</span> ((wc &gt; maximumPoolSize || (timed &amp;&amp; timedOut))</span><br><span class="line">            &amp;&amp; (wc &gt; <span class="number">1</span> || workQueue.isEmpty())) &#123;</span><br><span class="line">            <span class="keyword">if</span> (compareAndDecrementWorkerCount(c))</span><br><span class="line">                <span class="keyword">return</span> <span class="literal">null</span>;</span><br><span class="line">            <span class="keyword">continue</span>;</span><br><span class="line">        &#125;</span><br><span class="line"></span><br><span class="line">        <span class="keyword">try</span> &#123;</span><br><span class="line">            <span class="type">Runnable</span> <span class="variable">r</span> <span class="operator">=</span> timed ?</span><br><span class="line">                workQueue.poll(keepAliveTime, TimeUnit.NANOSECONDS) :</span><br><span class="line">                workQueue.take();</span><br><span class="line">            <span class="keyword">if</span> (r != <span class="literal">null</span>)</span><br><span class="line">                <span class="keyword">return</span> r;</span><br><span class="line">            timedOut = <span class="literal">true</span>;</span><br><span class="line">        &#125; <span class="keyword">catch</span> (InterruptedException retry) &#123;</span><br><span class="line">            timedOut = <span class="literal">false</span>;</span><br><span class="line">        &#125;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><code>timed</code> 这个变量决定了线程这次是「死等」还是「限时等」：</p>
+<table>
+<thead>
+<tr>
+<th><code>timed</code></th>
+<th>条件</th>
+<th>取任务用的方法</th>
+<th>取不到会怎样</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>false</code></td>
+<td>当前线程数 ≤ 核心线程数，且没开 <code>allowCoreThreadTimeOut</code></td>
+<td><code>take()</code></td>
+<td>一直阻塞等，线程不退出</td>
+</tr>
+<tr>
+<td><code>true</code></td>
+<td>线程数 &gt; 核心线程数，或开了核心线程超时</td>
+<td><code>poll(keepAliveTime)</code></td>
+<td>等够时间还拿不到，<code>timedOut = true</code>，下一轮被淘汰</td>
+</tr>
+</tbody></table>
+<p>这里要澄清一个很容易形成的误解：<strong>Worker 并没有「核心线程」或「非核心线程」这种永久身份。</strong> 判断依据是 <code>wc &gt; corePoolSize</code>——看的是<strong>当前存活的 Worker 总数</strong>，而不是这个 Worker 当初是从哪条路径创建出来的。</p>
+<p>举个例子：核心线程数配 2，曾经短暂扩到 4 个，等空闲下来时留下来的那两个，不一定是最早创建的那两个，也不一定「原来就是核心线程」。<strong>corePoolSize 是线程池的容量管理参数，不是贴在某个 Worker 身上的标签。</strong></p>
+<p>淘汰要同时满足两个条件，源码里的那两行判断就是这个意思：</p>
+<ul>
+<li><strong>该删</strong>：<code>wc &gt; maximumPoolSize</code>（动态调小了上限）<strong>或</strong> <code>timed &amp;&amp; timedOut</code>（限时等任务还超时了）；</li>
+<li><strong>能删</strong>：<code>wc &gt; 1</code>（还有别的线程兜底）<strong>或</strong> <code>workQueue.isEmpty()</code>（队列已空，不会有任务没人接）。</li>
+</ul>
+<p><strong>「能删」这个条件很容易被忽略，但它恰恰是正确性的关键</strong>：如果队列里还有任务，而当前这个线程是最后一个，删掉它任务就没人执行了。所以最后一个线程必须等队列空了才允许退出。</p>
+<p><code>getTask()</code> 返回 null，<code>runWorker</code> 的循环就结束。<strong>这就是「线程复用」和「线程销毁」的分界。</strong></p>
+<p>收尾动作落在 <code>processWorkerExit()</code> 上，但<strong>线程数的扣减不都在这里做</strong>，两条退出路径不一样：</p>
+<table>
+<thead>
+<tr>
+<th>退出方式</th>
+<th>Worker 数量在哪减少</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>getTask()</code> 正常返回 null</td>
+<td>已在 <code>getTask()</code> 内部减过（<code>decrementWorkerCount()</code> &#x2F; <code>compareAndDecrementWorkerCount()</code>）</td>
+</tr>
+<tr>
+<td><code>task.run()</code> 抛异常导致 Worker 死掉</td>
+<td><code>runWorker</code> 用 <code>completedAbruptly = true</code> 标记，<code>processWorkerExit</code> 里补做扣减</td>
+</tr>
+</tbody></table>
+<p>如果两条路径都无脑减一次，就会出现重复扣减、线程数算错的问题。<code>processWorkerExit()</code> 除此之外还负责：把 Worker 从 <code>workers</code> 集合里移除、把它的已完成任务数累加进线程池总数、调用 <code>tryTerminate()</code> 推进终止状态，以及在池仍处于 RUNNING 时补建一个 Worker。</p>
+<p>关于核心线程能不能回收：默认不能，但调 <code>allowCoreThreadTimeOut(true)</code> 之后，核心线程也走 <code>poll(keepAliveTime)</code>，空闲久了同样退出。这时 <code>timed</code> 恒为 true，<code>getTask()</code> 里那个 <code>allowCoreThreadTimeOut ||</code> 就是为它准备的。</p>
+<p><img src="/img/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/worker-loop.png" alt="复用到底复用了什么：没活时线程阻塞在队列上"></p>
+<h3 id="6-3-七个核心参数"><a href="#6-3-七个核心参数" class="headerlink" title="6.3 七个核心参数"></a>6.3 七个核心参数</h3><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>含义</th>
+<th>在流程哪一步起作用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>corePoolSize</code></td>
+<td>核心线程数，默认常驻</td>
+<td>第 1 步：没到就先建线程</td>
+</tr>
+<tr>
+<td><code>maximumPoolSize</code></td>
+<td>线程总数上限</td>
+<td>第 3 步：队列满了才用得到</td>
+</tr>
+<tr>
+<td><code>keepAliveTime</code></td>
+<td>非核心线程空闲多久被回收</td>
+<td><code>getTask()</code> 里 <code>poll</code> 的等待时长</td>
+</tr>
+<tr>
+<td><code>unit</code></td>
+<td>上面那个时间的单位</td>
+<td>同上</td>
+</tr>
+<tr>
+<td><code>workQueue</code></td>
+<td>存放待执行任务的阻塞队列</td>
+<td>第 2 步：入队</td>
+</tr>
+<tr>
+<td><code>threadFactory</code></td>
+<td>创建线程的工厂</td>
+<td>第 1、3 步真正 new 线程时</td>
+</tr>
+<tr>
+<td><code>handler</code></td>
+<td>拒绝策略</td>
+<td>第 3 步也失败时</td>
+</tr>
+</tbody></table>
+<h3 id="6-4-内置线程池的问题"><a href="#6-4-内置线程池的问题" class="headerlink" title="6.4 内置线程池的问题"></a>6.4 内置线程池的问题</h3><p><code>Executors</code> 提供了几个快捷方法，看源码就知道问题在哪：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">static</span> ExecutorService <span class="title function_">newFixedThreadPool</span><span class="params">(<span class="type">int</span> nThreads)</span> &#123;</span><br><span class="line">    <span class="keyword">return</span> <span class="keyword">new</span> <span class="title class_">ThreadPoolExecutor</span>(nThreads, nThreads, <span class="number">0L</span>, TimeUnit.MILLISECONDS,</span><br><span class="line">                                  <span class="keyword">new</span> <span class="title class_">LinkedBlockingQueue</span>&lt;Runnable&gt;());   <span class="comment">// 无界</span></span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">static</span> ExecutorService <span class="title function_">newCachedThreadPool</span><span class="params">()</span> &#123;</span><br><span class="line">    <span class="keyword">return</span> <span class="keyword">new</span> <span class="title class_">ThreadPoolExecutor</span>(<span class="number">0</span>, Integer.MAX_VALUE, <span class="number">60L</span>, TimeUnit.SECONDS,</span><br><span class="line">                                  <span class="keyword">new</span> <span class="title class_">SynchronousQueue</span>&lt;Runnable&gt;());</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">static</span> ExecutorService <span class="title function_">newSingleThreadExecutor</span><span class="params">()</span> &#123;</span><br><span class="line">    <span class="keyword">return</span> <span class="keyword">new</span> <span class="title class_">FinalizableDelegatedExecutorService</span></span><br><span class="line">        (<span class="keyword">new</span> <span class="title class_">ThreadPoolExecutor</span>(<span class="number">1</span>, <span class="number">1</span>, <span class="number">0L</span>, TimeUnit.MILLISECONDS,</span><br><span class="line">                                <span class="keyword">new</span> <span class="title class_">LinkedBlockingQueue</span>&lt;Runnable&gt;()));    <span class="comment">// 无界</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>核心&#x2F;最大</th>
+<th>队列</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>newFixedThreadPool</code></td>
+<td>n &#x2F; n</td>
+<td><code>LinkedBlockingQueue</code>（无界）</td>
+<td>任务堆积无处释放，可能 OOM</td>
+</tr>
+<tr>
+<td><code>newSingleThreadExecutor</code></td>
+<td>1 &#x2F; 1</td>
+<td><code>LinkedBlockingQueue</code>（无界）</td>
+<td>同上，且串行化所有任务</td>
+</tr>
+<tr>
+<td><code>newCachedThreadPool</code></td>
+<td>0 &#x2F; <code>Integer.MAX_VALUE</code></td>
+<td><code>SynchronousQueue</code>（不存任务）</td>
+<td>线程数几乎不设上限，可能创建海量线程</td>
+</tr>
+<tr>
+<td><code>newScheduledThreadPool</code></td>
+<td>corePoolSize &#x2F; <code>Integer.MAX_VALUE</code></td>
+<td><code>DelayedWorkQueue</code>（无界）</td>
+<td>队列无界，堆积可能 OOM；<code>maximumPoolSize</code> 在这里基本不起常规扩容作用</td>
+</tr>
+</tbody></table>
+<p><code>newScheduledThreadPool</code> 那一行需要单独说一句：<code>ScheduledThreadPoolExecutor</code> 用的是无界的 <code>DelayedWorkQueue</code>，队列永远不会满，所以「队列满 → 扩到最大线程数」这条路根本走不到，<code>maximumPoolSize</code> 实际不参与常规扩容。它真正控制的线程数，是 <code>corePoolSize</code>（以及动态调整后的值）。</p>
+<p>四种都有同一个毛病：<strong>关键参数要么无界、要么是 Integer.MAX_VALUE</strong>。它们的设计假设是「你只是想要个能跑的池子」，而不是「你要在线上扛流量」。</p>
+<p>所以生产环境建议显式构造 <code>ThreadPoolExecutor</code>，把七个参数一个个填清楚——至少队列要有界，线程数要有上限。定时&#x2F;周期任务仍然可以直接用 <code>ScheduledThreadPoolExecutor</code>，前提是清楚它的队列无界、并且自己能控制住提交速率。</p>
+<hr>
+<h2 id="七、线程池的参数配置与生产实践"><a href="#七、线程池的参数配置与生产实践" class="headerlink" title="七、线程池的参数配置与生产实践"></a>七、线程池的参数配置与生产实践</h2><p>上一章说清了任务怎么被分配、线程怎么被复用。这一章回答线上真正会出问题的那部分：参数填多少。</p>
+<p><strong>先说一句原则</strong>：线程数和队列容量没有万能公式，只有「按公式算出一个起点 → 上线观测 → 按观测调整」。所有公式都只是起点。</p>
+<h3 id="7-1-线程数的估算"><a href="#7-1-线程数的估算" class="headerlink" title="7.1 线程数的估算"></a>7.1 线程数的估算</h3><p>配多少线程，本质是在回答一个问题：<strong>多开一条线程、多做一次切换，能不能换来更多有效计算？</strong></p>
+<p>线程切换本身是有成本的：保存当前线程的状态、载入另一条线程的状态，这段时间 CPU 不在干活。所以判断标准是「等待时间与计算时间的比值」——比值越高，切换越划算，线程就该配得越多。</p>
+<ul>
+<li><strong>IO 密集型</strong>：查数据库、调第三方接口、读写文件。线程大部分时间在等，CPU 是空闲的。这时多开线程等于把别人的等待时间用来干自己的活，切换带来的收益远大于开销，所以可以配得比核数多。</li>
+<li><strong>CPU 密集型</strong>：哈希计算、复杂算法、循环计算。线程几乎一直占着 CPU。这时多开线程不但没有等待期可利用，还要额外付出切换和调度开销，有效算力反而下降，所以线程数接近核数就够了。</li>
+</ul>
+<p>三个层次的估算：</p>
+<table>
+<thead>
+<tr>
+<th>口径</th>
+<th>公式</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>CPU 密集型</td>
+<td><code>N + 1</code></td>
+<td>N 是核数。多那一个是为了在某线程被暂停时顶上去</td>
+</tr>
+<tr>
+<td>IO 密集型（粗估）</td>
+<td><code>2N</code></td>
+<td>假设一半时间在等，用多出来的线程把等待期填满</td>
+</tr>
+<tr>
+<td>理论精算</td>
+<td><code>N × U × (1 + W/C)</code></td>
+<td>U 是目标 CPU 利用率，W 是等待时间，C 是计算时间</td>
+</tr>
+</tbody></table>
+<p>第三个公式就是上面那条判断的量化：<code>W/C</code> 越大，说明等待占比越高，切换越划算，该配的线程越多；纯计算任务 <code>W ≈ 0</code>，公式退化成 <code>N × U</code>，线程数就不该超过核数太多。</p>
+<p>但公式只给起点。举个例子：高峰期每秒提交 400 个任务，每个平均 80ms，那么一个线程一秒能处理 12.5 个，理论上 <code>400 / 12.5 = 32</code> 个线程就够。</p>
+<p>实际不能直接设 32，有三个原因：</p>
+<ol>
+<li><strong>平均值不决定尾延迟</strong>。80ms 是均值，用它算出来的是「平均需要多少并发」；但可能有 1% 的任务要跑 3 秒。这里的 <strong>P95 指把耗时有从小到大排好序后第 95% 位置上的那个值</strong>，P99 同理——也就是说，P99 &#x3D; 3 秒表示「有 1% 的任务慢于 3 秒」。这些长任务会把线程占住，短时间内其他任务全在排队。所以均值用来估容量，<strong>P95 &#x2F; P99 用来估余量</strong>，两个都要看。</li>
+<li><strong>线程切换要还债</strong>。32 个线程在有限的核上抢，实际吞吐达不到理论值。</li>
+<li><strong>下游可能先崩</strong>。你这边并发 32 个，全部打到一个只允许 20 并发的数据库连接池上，剩下的就在本地排队，排队排到连接超时。上游快了，下游接不住，整体反而更慢。</li>
+</ol>
+<p><strong>所以实际工程里最常用的是这条</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">线程数 ≈ QPS × 单任务耗时(秒) × 冗余系数</span><br></pre></td></tr></table></figure>
+
+<p>400 × 0.08 × 1.3 ≈ 42。这里的 1.3 只是本文举例时取的一个假设值，不是通用推荐——冗余系数取多大，取决于业务能容忍的排队时间和你观察到的抖动幅度。</p>
+<h3 id="7-2-队列容量的确定"><a href="#7-2-队列容量的确定" class="headerlink" title="7.2 队列容量的确定"></a>7.2 队列容量的确定</h3><p>队列的作用是「吸收瞬时抖动」，不是「无限缓冲」。容量的粗算方法：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">队列容量 ≥ (峰值提交速率 - 稳定处理速率) × 峰值持续时间</span><br></pre></td></tr></table></figure>
+
+<p>比如稳定每秒处理 500 个，高峰期 2 秒内涨到 600 个，2 秒多出 200 个任务，队列至少要能装下 200。</p>
+<p>定完还要过几道检查：</p>
+<ul>
+<li><strong>队尾任务要等多久</strong>：容量 500、每秒处理 500，最后一个任务要排 1 秒。如果业务要求 500ms 内返回，这个容量就太大了。</li>
+<li><strong>超时的任务还排着有没有意义</strong>：要看业务语义。查详情、刷页面的任务，上游放弃了确实没必要再跑；但下单、支付、写库这类任务，超时往往只代表「调用方不再等」，不代表团务不该完成——这类任务不能简单丢弃，得靠兜底路径保证最终执行。</li>
+<li><strong>任务本身占多少内存</strong>：任务里带大文件、大对象时，队列要调小，否则先 OOM 的是队列。</li>
+<li><strong>队列满了要能触发降级</strong>：拒绝策略必须接得上，不能让异常直接冒到用户面前。</li>
+</ul>
+<h3 id="7-3-四种拒绝策略"><a href="#7-3-四种拒绝策略" class="headerlink" title="7.3 四种拒绝策略"></a>7.3 四种拒绝策略</h3><table>
+<thead>
+<tr>
+<th>策略</th>
+<th>实际行为</th>
+<th>任务有没有执行保障</th>
+<th>适用场景</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>AbortPolicy</code>（默认）</td>
+<td>抛 <code>RejectedExecutionException</code></td>
+<td>没有，但调用方能立刻感知失败</td>
+<td>核心链路，快速失败 + 告警</td>
+</tr>
+<tr>
+<td><code>CallerRunsPolicy</code></td>
+<td>池未关闭时由提交线程执行；池已关闭则直接丢弃</td>
+<td>有（池未关闭时）</td>
+<td>能接受反压、不想丢任务的场景</td>
+</tr>
+<tr>
+<td><code>DiscardPolicy</code></td>
+<td>静默丢弃，什么都不做</td>
+<td>没有，且调用方无感知</td>
+<td>埋点、日志这类可丢数据</td>
+</tr>
+<tr>
+<td><code>DiscardOldestPolicy</code></td>
+<td>扔掉队首最早的任务，再重试提交；池已关闭则丢弃</td>
+<td>没有（被扔掉的那个没有）</td>
+<td>新数据比旧数据有价值（实时行情、状态刷新）</td>
+</tr>
+</tbody></table>
+<p>表格里「有没有执行保障」这一列要说准：<code>AbortPolicy</code> 会明确抛出异常，失败能被调用方感知，不会静默丢弃；<code>CallerRunsPolicy</code> 也有前提，源码里那句 <code>if (!e.isShutdown())</code> 说明池已关闭时它什么都不做。</p>
+<p><code>CallerRunsPolicy</code> 的实现只有三行：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">rejectedExecution</span><span class="params">(Runnable r, ThreadPoolExecutor e)</span> &#123;</span><br><span class="line">    <span class="keyword">if</span> (!e.isShutdown()) &#123;</span><br><span class="line">        r.run();      <span class="comment">// 就在调用 execute 的那个线程里跑</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>原本提交一个任务很快就能返回，现在要自己把活干完；任务越慢，这次提交调用就被拖得越久。这就是它想要的<strong>背压</strong>效果：处理不过来了，让上游也慢下来，请求自然被限流，不会继续涌进来把内存撑爆。</p>
+<p>但它有三个必须知道的代价：</p>
+<ul>
+<li><strong>吞吐会明显下降</strong>，下降多少取决于任务耗时，没有固定倍数。</li>
+<li><strong>它会破坏线程隔离</strong>——这一点和后面讲的「隔离舱」直接冲突，下一节单独说。</li>
+<li>它不解决根本问题，只是把压力顶回去。队列和线程都满了以后，仍然要有一条兜底路径。</li>
+</ul>
+<h4 id="CallerRunsPolicy-会破坏隔离，还可能跨线程读到-ThreadLocal"><a href="#CallerRunsPolicy-会破坏隔离，还可能跨线程读到-ThreadLocal" class="headerlink" title="CallerRunsPolicy 会破坏隔离，还可能跨线程读到 ThreadLocal"></a>CallerRunsPolicy 会破坏隔离，还可能跨线程读到 ThreadLocal</h4><p>先看隔离为什么会失效。</p>
+<p>假设风控调用有自己的独立线程池，队列有界、线程有上限，看起来和核心业务隔离得很好。但提交任务的线程是谁？通常是 Web 容器（比如 Tomcat）的请求线程，而这批线程是所有接口共用的。</p>
+<p>一旦风控池饱和，<code>CallerRunsPolicy</code> 会让<strong>提交方自己去执行那个慢任务</strong>——慢任务就这么回到了公共请求线程上。风控池的隔离墙，被拒绝策略从外面凿穿了一个洞：Tomcat 的线程被占住，登录、下单、其他接口跟着一起变慢，故障重新扩散回全局。</p>
+<p><strong>如果目标是严格隔离，通常应该选快速失败、限流、熔断或降级，而不是无条件用 <code>CallerRunsPolicy</code>。</strong> 后者适合的场景是「调用方本身就是后台线程或消息消费者，阻塞它不会影响面更广的请求」。</p>
+<p>还有一层和本文主题直接相关的隐患：<strong>任务可能真的跑在提交线程上。</strong></p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">UserContext.set(userA);                 <span class="comment">// 提交方线程里设置了上下文</span></span><br><span class="line">pool.execute(() -&gt; &#123;</span><br><span class="line">    UserContext.get();                  <span class="comment">// 如果走了 CallerRunsPolicy，这里读到的就是 userA</span></span><br><span class="line">    UserContext.remove();               <span class="comment">// 而且会把提交方线程的上下文一起清掉</span></span><br><span class="line">&#125;);</span><br></pre></td></tr></table></figure>
+
+<p>一旦被拒绝并回落到调用方执行，任务读到的 ThreadLocal 是<strong>提交方的</strong>，不是工作线程的；如果任务内部还写了 <code>remove()</code>，被清掉的正是外层调用链的上下文。第三章那条「入口 set、出口 remove」的约定，在这里会失效。</p>
+<p>这提醒了一件事：<strong>把「任务在哪个线程执行」当成不确定的，就不要在任务里假设上下文一定是自己的。</strong></p>
+<h3 id="7-4-拒绝后的兜底方案"><a href="#7-4-拒绝后的兜底方案" class="headerlink" title="7.4 拒绝后的兜底方案"></a>7.4 拒绝后的兜底方案</h3><p>拒绝策略回答的是「当下怎么办」，还有一个更根本的问题：任务能不能不丢。</p>
+<p>如果业务<strong>即时性不强、但一定不能丢</strong>（发券、发短信、积分入账这类），可以让拒绝策略把这些任务<strong>暂存下来，等线程池的积压缓解之后再取出来重新执行</strong>。</p>
+<p>注意这里存的是<strong>重新构造任务所需的关键信息</strong>：业务 ID、操作类型、必要的参数。执行时才按这些信息把任务拼回来——<code>Runnable</code> 通常不可序列化，还可能捕获了大量上下文，原样存下来既不可靠也不划算。</p>
+<p>但这三条路都不是「存进去就可靠了」，各自都有必须处理的前提：</p>
+<table>
+<thead>
+<tr>
+<th>方案</th>
+<th>做法</th>
+<th>必须考虑的问题</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>MySQL</td>
+<td>拒绝时把关键字段写进任务表，定时扫出来重新提交</td>
+<td>事务一致性、任务状态机（待执行&#x2F;执行中&#x2F;已成功&#x2F;已失败）、并发领取（多实例同时扫表要加锁或抢状态）、失败重试次数</td>
+</tr>
+<tr>
+<td>Redis</td>
+<td><code>lpush</code> 进一个 List，队列水位下降时 <code>rpop</code> 出来重新提交</td>
+<td><code>rpop</code> 之后消费者宕机，这个任务就没人认领了（要配 <code>BRPOPLPUSH</code> 这类「先搬到处理中队列」的做法）；持久化配置不当会丢数据</td>
+</tr>
+<tr>
+<td>RocketMQ</td>
+<td>拒绝时发一条消息，消费者按当前压力决定何时重新提交</td>
+<td>发送确认（发送失败怎么办）、消费确认、重复消费、重试与死信队列</td>
+</tr>
+</tbody></table>
+<p>三栏共同的两件事：<strong>幂等</strong>（任务被重新提交，可能已经执行过一次）和<strong>饥饿</strong>（如果只是把任务塞回队列尾部，而队列本身是满的，就会出现「表里积压几万个任务、新任务却一直优先执行」；常见做法是队列水位低于阈值时，优先从兜底存储里取）。</p>
+<p>还有两个更根本的坑：</p>
+<p><strong>第一，拒绝时同步写库或发 MQ，本身可能是压垮骆驼的最后一根稻草。</strong> 如果线程池饱和的原因正是下游数据库慢，那么此刻再往数据库写一条任务记录，只会让故障放大。兜底路径必须比主链路更轻，或者干脆异步。</p>
+<p><strong>第二，被拒绝任务的 Future 不会自动完成。</strong> 这一点和第八章直接相关，值得单独讲。</p>
+<h4 id="7-4-1-拒绝任务与-Future-的状态"><a href="#7-4-1-拒绝任务与-Future-的状态" class="headerlink" title="7.4.1 拒绝任务与 Future 的状态"></a>7.4.1 拒绝任务与 Future 的状态</h4><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">Future&lt;?&gt; future = pool.submit(task);   <span class="comment">// 池已满，走了 DiscardPolicy</span></span><br><span class="line">future.get();                            <span class="comment">// 永远卡在这里</span></span><br></pre></td></tr></table></figure>
+
+<p><code>DiscardPolicy</code> 的 <code>rejectedExecution</code> 是个空方法，任务被静默丢弃，但<strong>提交方手里那个 <code>FutureTask</code> 既没有执行、也没有被取消</strong>。它的状态永远停在初始态，<code>get()</code> 就会永久阻塞。</p>
+<p>这不是 <code>DiscardPolicy</code> 独有的问题：</p>
+<ul>
+<li><code>DiscardOldestPolicy</code> 扔掉的那个旧任务，它对应的 Future 同样不会完成；</li>
+<li><code>CallerRunsPolicy</code> 在池已关闭时丢弃任务，Future 也不会完成；</li>
+<li>自定义策略如果只是「记一笔日志然后返回」，结果一样。</li>
+</ul>
+<p><strong>拒绝一个任务，不等于它对应的 Future 会自动进入取消状态。</strong> 这两件事在 <code>ThreadPoolExecutor</code> 里是分开的——拒绝策略只管任务本体去哪了，没人负责去把对应的 Future 标记掉。</p>
+<p>所以自定义拒绝策略时，如果业务不允许丢，至少要做一件事：<strong>在拒绝分支里显式让 Future 失败</strong>（比如 <code>future.cancel(false)</code>，或者在任务包装层里调 <code>completeExceptionally</code>），让等待方立刻收到异常，而不是无声地挂死。</p>
+<p>还有一个必须分清的区别：<strong>业务任务的最终执行保障，和原始 Future 的完成保障，是两件不同的事。</strong> 把任务落库、稍后重新组装执行，能保证业务最终被处理；但那个最初返回的 <code>Future</code> 对象，不会因为任务最终跑了就被填上结果。</p>
+<h3 id="7-5-线程工厂"><a href="#7-5-线程工厂" class="headerlink" title="7.5 线程工厂"></a>7.5 线程工厂</h3><p>线程工厂只做一件事：决定新线程怎么创建。实际项目里通常声明成一个静态常量：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">ThreadFactory</span> <span class="variable">factory</span> <span class="operator">=</span> r -&gt; &#123;</span><br><span class="line">    <span class="type">Thread</span> <span class="variable">t</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">Thread</span>(r, <span class="string">&quot;order-async-&quot;</span> + SEQ.getAndIncrement());</span><br><span class="line">    t.setDaemon(<span class="literal">false</span>);                                  <span class="comment">// 非守护</span></span><br><span class="line">    t.setUncaughtExceptionHandler((th, ex) -&gt; log.error(<span class="string">&quot;task failed in &#123;&#125;&quot;</span>, th.getName(), ex));</span><br><span class="line">    <span class="keyword">return</span> t;</span><br><span class="line">&#125;;</span><br></pre></td></tr></table></figure>
+
+<ul>
+<li><strong>起名字</strong>：<code>jstack</code> 里一堆 <code>pool-1-thread-3</code> 根本分不清是谁，带业务前缀能一眼定位。</li>
+<li><strong>设成非守护</strong>：守护线程在 JVM 退出时会被直接干掉，队列里的任务就这么丢了。</li>
+<li><strong>挂异常处理器</strong>：<code>execute</code> 提交的任务抛异常时，至少能在日志里看见。</li>
+</ul>
+<h3 id="7-6-线程池隔离"><a href="#7-6-线程池隔离" class="headerlink" title="7.6 线程池隔离"></a>7.6 线程池隔离</h3><p>不同业务用不同的池，原因是故障会传染：</p>
+<blockquote>
+<p>订单服务调第三方风控接口，一开始和核心业务共用同一个池、队列还是无界的。某天风控响应从 50ms 涨到 3 秒，任务快速堆积，队列涨到 5 万，老年代被打满，整个服务不可用——<strong>和风控完全无关的登录、下单也跟着挂了。</strong></p>
+</blockquote>
+<p>改成独立池 + 有界队列 200 + 3 秒超时 + 快速失败降级之后，同样的故障只影响风控这条链路，别的接口不受影响。</p>
+<p>这里为什么不选 <code>CallerRunsPolicy</code>，理由在 7.3 已经说明：提交任务的往往是共用的 Web 请求线程，回落到调用方执行等于让慢任务重新占用公共线程，隔离墙又被凿穿了。<strong>追求严格隔离时，快速失败 + 限流 + 降级比「把任务顶回去」更可靠。</strong></p>
+<h3 id="7-7-监控指标与常见现象"><a href="#7-7-监控指标与常见现象" class="headerlink" title="7.7 监控指标与常见现象"></a>7.7 监控指标与常见现象</h3><p>线程池的风险不在于满，而在于满了没人知道。核心指标是 <code>getActiveCount()</code>、<code>getPoolSize()</code>、<code>getQueue().size()</code>、<code>getCompletedTaskCount()</code>，再加上自定义 handler 里自己统计的拒绝次数。</p>
+<table>
+<thead>
+<tr>
+<th>现象</th>
+<th>大概率原因</th>
+<th>处理方向</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>提交速率涨，执行速度没变</td>
+<td>上游流量真的涨了</td>
+<td>确认上游 QPS；预算不够就限流或加 MQ 削峰</td>
+</tr>
+<tr>
+<td>提交速率没变，但执行时间涨了</td>
+<td>任务本身慢，通常是下游拖的</td>
+<td>查下游 RT、慢 SQL、索引；<strong>不要盲目加线程</strong></td>
+</tr>
+<tr>
+<td>活跃线程多且 CPU 长期接近打满</td>
+<td>计算量到极限</td>
+<td>加机器，或优化计算逻辑、拆小任务</td>
+</tr>
+<tr>
+<td>大量线程卡在等数据库连接</td>
+<td>连接池或数据库瓶颈</td>
+<td>扩容数据库、限流，或在数据库能扛的前提下调连接池</td>
+</tr>
+<tr>
+<td>排队时间超过任务有效期</td>
+<td>队列太长或下游偶发故障</td>
+<td>缩短队列；设计快速失败 + 补偿</td>
+</tr>
+<tr>
+<td>队列和拒绝数都在涨，但下游还有余量</td>
+<td>线程数配少了</td>
+<td>压测确认后调大线程数或加实例</td>
+</tr>
+</tbody></table>
+<p>四条收口方向：<strong>加实例、加线程、缩短队列、引入 MQ</strong>。</p>
+<h3 id="7-8-动态调参与优雅关闭"><a href="#7-8-动态调参与优雅关闭" class="headerlink" title="7.8 动态调参与优雅关闭"></a>7.8 动态调参与优雅关闭</h3><p>七个参数里，<code>corePoolSize</code> 和 <code>maximumPoolSize</code> 都可以在线改（<code>setCorePoolSize()</code> &#x2F; <code>setMaximumPoolSize()</code>），<code>getTask()</code> 里那句 <code>wc &gt; maximumPoolSize</code> 就是为「上限被调小、现有线程超标」准备的——下一轮取任务时这些线程会被立刻淘汰，不用等超时。</p>
+<p>关闭分两种：</p>
+<table>
+<thead>
+<tr>
+<th>方式</th>
+<th>行为</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>shutdown()</code></td>
+<td>不再接收新任务，队列里已提交的继续跑完</td>
+<td>优雅停机</td>
+</tr>
+<tr>
+<td><code>shutdownNow()</code></td>
+<td>状态推到 STOP，中断所有工作线程，返回还没开始执行的任务列表</td>
+<td>紧急停止</td>
+</tr>
+</tbody></table>
+<p><code>shutdownNow()</code> 也不保证立刻停：它只是发中断信号，<strong>任务能不能停，取决于它自己有没有响应中断</strong>。一个不检查 <code>isInterrupted()</code> 的死循环，照样杀不掉。</p>
+<p>它返回的是「<strong>已经进入队列、但还没开始执行</strong>」的任务，不包括那些已经开始跑、却没响应中断的任务——后者仍然在后台执行，只是没人管了。</p>
+<p>线上标准的关闭顺序是两阶段：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line">pool.shutdown();                                    <span class="comment">// 1. 停收新任务</span></span><br><span class="line"><span class="keyword">try</span> &#123;</span><br><span class="line">    <span class="keyword">if</span> (!pool.awaitTermination(<span class="number">30</span>, TimeUnit.SECONDS)) &#123;</span><br><span class="line">        List&lt;Runnable&gt; pending = pool.shutdownNow(); <span class="comment">// 2. 超时强停，拿到没跑的</span></span><br><span class="line"></span><br><span class="line">        <span class="comment">// 3. 处理 pending：落盘、投 MQ，或者至少记日志告警</span></span><br><span class="line"></span><br><span class="line">        <span class="keyword">if</span> (!pool.awaitTermination(<span class="number">30</span>, TimeUnit.SECONDS)) &#123;</span><br><span class="line">            log.error(<span class="string">&quot;线程池未能正常终止&quot;</span>);</span><br><span class="line">        &#125;</span><br><span class="line">    &#125;</span><br><span class="line">&#125; <span class="keyword">catch</span> (InterruptedException e) &#123;</span><br><span class="line">    pool.shutdownNow();                 <span class="comment">// 4. 自己被中断了，也要记得把池停掉</span></span><br><span class="line">    Thread.currentThread().interrupt(); <span class="comment">// 5. 恢复中断标记，别把中断吞掉</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>这段代码里有三处容易被忽略的细节：</p>
+<ul>
+<li><strong><code>awaitTermination</code> 自己也可能被中断</strong>，这时要先把池强停、再把中断标记补回去，否则上层根本不知道这个线程被打断过。</li>
+<li><strong><code>shutdownNow()</code> 之后要再等一次</strong>，确认真的终止了；不等的话，接下来的日志或资源释放可能在线程还在跑的时候执行。</li>
+<li><strong>pending 里装的可能是包装后的 FutureTask</strong>，不能想当然地当成「可序列化的业务任务」直接落库重投。要重新投递，得先拿到原始任务信息（通常在提交时就一并记下来），或者干脆只记录任务 ID 走补偿。</li>
+</ul>
+<p>第 2 步返回的那个 list 是最容易忽略的——<strong>那些任务从来没被执行过</strong>，直接丢掉就是数据丢失。</p>
+<p><strong>抛出问题</strong>：线程池解决了「谁来跑、跑不过来怎么办」。可任务在别的线程里跑完，调用方手里只剩一个提交动作，返回值去哪了？</p>
+<hr>
+<h2 id="八、Future-的结果获取机制"><a href="#八、Future-的结果获取机制" class="headerlink" title="八、Future 的结果获取机制"></a>八、Future 的结果获取机制</h2><p><strong>先给结论</strong>：<code>submit()</code> 返回的 <code>Future</code> 是一个<strong>结果占位符</strong>。它把「结果归谁」从调用线程改到了任务身上——提交时立刻返回，等需要结果时再从这个占位符上取。</p>
+<h3 id="8-1-Future-的接口定义"><a href="#8-1-Future-的接口定义" class="headerlink" title="8.1 Future 的接口定义"></a>8.1 Future 的接口定义</h3><p>去麦当劳点餐：付完钱拿到一张小票，出餐前你可以回消息、找座位，餐好了凭小票取。<code>Future</code> 就是那张小票——<code>submit()</code> 是付钱，<code>get()</code> 是取餐。</p>
+<p><code>Future</code> 接口只有五个方法：</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>cancel(boolean)</code></td>
+<td>尝试取消任务</td>
+</tr>
+<tr>
+<td><code>isCancelled()</code></td>
+<td>是否已取消</td>
+</tr>
+<tr>
+<td><code>isDone()</code></td>
+<td>是否已结束（正常完成、异常结束、取消都算）</td>
+</tr>
+<tr>
+<td><code>get()</code></td>
+<td>取结果；没完成会自动等待，直到完成、被取消、或被中断</td>
+</tr>
+<tr>
+<td><code>get(timeout, unit)</code></td>
+<td>限时取结果，超时抛 <code>TimeoutException</code></td>
+</tr>
+</tbody></table>
+<p><code>get()</code> 的等待不只有「等到任务完成」一种结局，下面四种都会让它返回或抛出：</p>
+<ul>
+<li>任务正常完成 → 返回结果；</li>
+<li>任务异常完成 → 抛 <code>ExecutionException</code>；</li>
+<li>任务被取消 → 抛 <code>CancellationException</code>；</li>
+<li>等待的线程被中断 → 抛 <code>InterruptedException</code>。</li>
+</ul>
+<p>任务怎么进去？线程池有两种提交方式：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">pool.execute(() -&gt; doSomething());                     <span class="comment">// Runnable，没有返回值</span></span><br><span class="line">Future&lt;String&gt; f = pool.submit(() -&gt; doSomething());   <span class="comment">// Callable，有返回值</span></span><br></pre></td></tr></table></figure>
+
+<p><code>Callable</code> 和 <code>Runnable</code> 的区别只有一个：能不能返回值、能不能抛受检异常。</p>
+<p><strong>注意这里有个常见的误读</strong>：不是「两者都会被包装成 <code>FutureTask</code>」。<code>submit()</code> 走的路径是 <code>AbstractExecutorService.submit()</code> → <code>newTaskFor()</code> 包成 <code>FutureTask</code>（或子类）→ 再调 <code>execute()</code>；而直接调 <code>execute(Runnable)</code> 时，传进去的就是那个 <code>Runnable</code> 本身，不会额外包装。</p>
+<p>这一点正是下一节「两种提交方式异常处理不同」的根源：<code>execute</code> 没有那层包装，异常就没人接住；<code>submit</code> 有包装，异常被接住存起来了。</p>
+<h3 id="8-2-execute-与-submit-的异常差异"><a href="#8-2-execute-与-submit-的异常差异" class="headerlink" title="8.2 execute 与 submit 的异常差异"></a>8.2 execute 与 submit 的异常差异</h3><p>这是最容易踩的一处，必须分清：</p>
+<table>
+<thead>
+<tr>
+<th>提交方式</th>
+<th>任务抛异常后</th>
+<th>线程会怎样</th>
+<th>你能看到吗</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>execute(Runnable)</code></td>
+<td>异常不会被 <code>Future</code> 接住，也<strong>不会抛给提交方</strong>（提交方早就返回了）</td>
+<td>走该线程的 <code>UncaughtExceptionHandler</code>；默认实现打印到 stderr，然后这个 Worker 终止、线程池补一个新线程</td>
+<td>取决于有没有配 handler</td>
+</tr>
+<tr>
+<td><code>submit(...)</code></td>
+<td>异常被 <code>FutureTask</code> 捕获，塞进 <code>outcome</code> 字段</td>
+<td>Worker 不受影响，继续取下一个任务</td>
+<td>默认看不到，需要主动检查（见下文）</td>
+</tr>
+</tbody></table>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 异常在这里被收进 Future，日志里一片安静</span></span><br><span class="line">pool.submit(() -&gt; &#123; <span class="keyword">throw</span> <span class="keyword">new</span> <span class="title class_">IllegalArgumentException</span>(<span class="string">&quot;boom&quot;</span>); &#125;);</span><br><span class="line"></span><br><span class="line"><span class="comment">// 只有 get() 才会抛出来</span></span><br><span class="line"><span class="keyword">try</span> &#123;</span><br><span class="line">    future.get();</span><br><span class="line">&#125; <span class="keyword">catch</span> (ExecutionException e) &#123;</span><br><span class="line">    <span class="type">Throwable</span> <span class="variable">real</span> <span class="operator">=</span> e.getCause();   <span class="comment">// 这里才是 IllegalArgumentException</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>所以「线程池把异常吞了」这个说法要修正：不是线程池故意吞，是<strong>submit 把异常当成了任务的「结果」存起来</strong>。这也解释了为什么 <code>ExecutionException</code> 外面还要再包一层——它是「取结果这个动作失败了」，原始异常在 <code>getCause()</code> 里。</p>
+<p><strong>但「不 <code>get()</code> 就永远发现不了」也说得太绝对。</strong> 默认情况下异常确实不会流向 <code>UncaughtExceptionHandler</code>，可是还有几条通道能看到它：</p>
+<table>
+<thead>
+<tr>
+<th>方式</th>
+<th>怎么做</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>重写 <code>afterExecute(task, thrown)</code></td>
+<td>在钩子里检查任务对应的 <code>Future</code>，统一记录或报警</td>
+</tr>
+<tr>
+<td>重写 <code>FutureTask.done()</code></td>
+<td>自定义 <code>FutureTask</code> 子类，在完成回调里处理异常</td>
+</tr>
+<tr>
+<td>任务内部自己兜底</td>
+<td>任务体最外层 try-catch，记录上下文后决定是否上抛</td>
+</tr>
+</tbody></table>
+<p>准确的表述是：<strong>submit 提交的任务异常通常会被 <code>FutureTask</code> 保存，不会自动传播到工作线程的未捕获异常处理器；如果没有主动检查 <code>Future</code>、也没有额外的监控机制，异常就会被忽略。</strong></p>
+<p>还有一个边界：<code>execute()</code> 的异常通常不会传给提交线程，但如果走了 <code>CallerRunsPolicy</code>、任务直接在<strong>提交线程</strong>里执行，那么异常就可能直接向提交方传播——同一个提交动作，在不同阶段可能有两种异常表现。</p>
+<h3 id="8-3-FutureTask-的结构与状态机"><a href="#8-3-FutureTask-的结构与状态机" class="headerlink" title="8.3 FutureTask 的结构与状态机"></a>8.3 FutureTask 的结构与状态机</h3><p><code>FutureTask</code> 同时实现了 <code>Runnable</code> 和 <code>Future</code>（通过 <code>RunnableFuture</code> 接口），所以它既能被线程池执行，又能被调用方取结果。一个对象同时扮演两个角色：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">调用方 --submit--&gt; 线程池 --run()--&gt; FutureTask --call()--&gt; 你的任务</span><br><span class="line">   ↑                                    |</span><br><span class="line">   └────────── get() ←──────────────────┘</span><br></pre></td></tr></table></figure>
+
+<p><strong>这里要纠正一个流传很广的说法</strong>：很多资料说「<code>FutureTask</code> 内部用 AQS 实现等待」。这在 JDK 6&#x2F;7 成立，<strong>JDK 8 已经不是了</strong>。JDK 8 源码注释里写得很直接：</p>
+<blockquote>
+<p>This differs from previous versions of this class that relied on AbstractQueuedSynchronizer... Sync control in the current design relies on a &quot;state&quot; field updated via CAS to track completion, along with a simple Treiber stack to hold waiting threads.</p>
+</blockquote>
+<p>JDK 8 的实现是三样东西：</p>
+<ul>
+<li><strong>volatile int state</strong>：任务状态，走 CAS 迁移；</li>
+<li><strong>Treiber 栈（<code>waiters</code>）</strong>：一个无锁的等待线程栈，每个等待者是一个 <code>WaitNode</code>；</li>
+<li><strong>LockSupport 的 park 与 unpark</strong>：真正让线程挂起和唤醒的底层原语。</li>
+</ul>
+<p>状态流转是这样的：</p>
+<table>
+<thead>
+<tr>
+<th>状态</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>NEW</code></td>
+<td>初始状态。<strong>注意：已经开始执行的任务，state 仍然是 <code>NEW</code></strong></td>
+</tr>
+<tr>
+<td><code>COMPLETING</code></td>
+<td>正在写入结果（一个很短的中间态）</td>
+</tr>
+<tr>
+<td><code>NORMAL</code></td>
+<td>正常完成，<code>outcome</code> 里是返回值</td>
+</tr>
+<tr>
+<td><code>EXCEPTIONAL</code></td>
+<td>异常完成，<code>outcome</code> 里是异常对象</td>
+</tr>
+<tr>
+<td><code>CANCELLED</code></td>
+<td>被取消（还没被中断过）</td>
+</tr>
+<tr>
+<td><code>INTERRUPTING</code> &#x2F; <code>INTERRUPTED</code></td>
+<td>取消过程中，正在&#x2F;已经中断执行线程</td>
+</tr>
+</tbody></table>
+<p><strong><code>NEW</code> 不等于「还没开始执行」，这一点很多人会读错。</strong> <code>FutureTask</code> 没有单独的 <code>RUNNING</code> 状态：「正在跑」是靠在 <code>runner</code> 字段里记下执行线程来表示的，state 一直停在 <code>NEW</code>，直到任务结束才跳到 <code>COMPLETING</code>→终态。</p>
+<p>这个设计直接决定了 <code>cancel(false)</code> 的语义：它用 CAS 把 state 从 <code>NEW</code> 改成 <code>CANCELLED</code>，而这个 CAS 在任务已经跑起来之后<strong>照样可能成功</strong>——因为 state 还是 <code>NEW</code>。所以取消成功不等于任务停了。</p>
+<p>另外，<code>INTERRUPTED</code> 表示「取消过程已经完成，中断信号发完了」，<strong>不表示任务一定已经停止执行</strong>——它只是记录了中断动作走完了流程。</p>
+<p><code>get()</code> 的逻辑就三行：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> V <span class="title function_">get</span><span class="params">()</span> <span class="keyword">throws</span> InterruptedException, ExecutionException &#123;</span><br><span class="line">    <span class="type">int</span> <span class="variable">s</span> <span class="operator">=</span> state;</span><br><span class="line">    <span class="keyword">if</span> (s &lt;= COMPLETING)          <span class="comment">// 还没跑完</span></span><br><span class="line">        s = awaitDone(<span class="literal">false</span>, <span class="number">0L</span>); <span class="comment">// 挂起等</span></span><br><span class="line">    <span class="keyword">return</span> report(s);             <span class="comment">// 按最终状态取结果或抛异常</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><code>awaitDone()</code> 会把自己包成 <code>WaitNode</code> 压进栈，然后 <code>LockSupport.park(this)</code>；任务线程在 <code>set()</code> &#x2F; <code>setException()</code> 里把 state 从 <code>COMPLETING</code> 改成终态，再调 <code>finishCompletion()</code> 遍历栈，逐个 <code>unpark</code>。</p>
+<p><strong>四步可以概括成一句</strong>：<code>get()</code> 调用线程 → 对 <code>FutureTask</code> 的等待栈 → 压入 <code>WaitNode</code> 并 <code>park</code> → 任务完成时由执行线程 <code>unpark</code> 唤醒。</p>
+<p><img src="/img/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/future-task-state.png" alt="FutureTask 从 NEW 到 NORMAL/EXCEPTIONAL 的流转，等待线程在哪一步挂起、哪一步唤醒"></p>
+<h3 id="8-4-使用中的四个问题"><a href="#8-4-使用中的四个问题" class="headerlink" title="8.4 使用中的四个问题"></a>8.4 使用中的四个问题</h3><table>
+<thead>
+<tr>
+<th>用法</th>
+<th>行为</th>
+<th>坑</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>get()</code></td>
+<td>任务没完成就一直等（可被中断、取消、异常完成终结）</td>
+<td>任务真的卡死时，调用线程跟着卡死</td>
+</tr>
+<tr>
+<td><code>get(timeout, unit)</code></td>
+<td>超时抛 <code>TimeoutException</code></td>
+<td><strong>注意：超时了任务还在跑</strong>，只是你不等了</td>
+</tr>
+<tr>
+<td><code>cancel(false)</code></td>
+<td>把 Future 置为取消，不发送中断</td>
+<td>已在跑的任务继续跑完；之后 <code>get()</code> 抛 <code>CancellationException</code>，它算出来的结果不再成为这个 Future 的结果</td>
+</tr>
+<tr>
+<td><code>cancel(true)</code></td>
+<td>把 Future 置为取消，并中断执行线程</td>
+<td>任务不响应中断就停不下来，结果同样被丢弃</td>
+</tr>
+</tbody></table>
+<p><code>cancel(false)</code> 这一行最容易被误解成「只对还没开始的任务有效」。实际上它对正在执行的任务也<strong>可能</strong>成功：因为 state 还是 <code>NEW</code>，CAS 照样能改成 <code>CANCELLED</code>。区别只在于——成功之后究竟发生了什么：</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th><code>cancel(false)</code></th>
+<th><code>cancel(true)</code></th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Future 的完成状态</td>
+<td>变成已取消</td>
+<td>变成已取消</td>
+</tr>
+<tr>
+<td>执行线程有没有收到中断</td>
+<td>没有</td>
+<td>有（state 走 <code>INTERRUPTING</code> → <code>INTERRUPTED</code>）</td>
+</tr>
+<tr>
+<td>实际任务会不会停</td>
+<td>不会</td>
+<td>取决于任务是否响应中断</td>
+</tr>
+<tr>
+<td>后续 <code>get()</code></td>
+<td>抛 <code>CancellationException</code></td>
+<td>抛 <code>CancellationException</code></td>
+</tr>
+</tbody></table>
+<p>所以要把 <strong>「Future 的完成状态」</strong> 和 <strong>「实际任务是否停下来」</strong> 彻底分开看：前者由 <code>cancel</code> 决定，后者由任务自己决定。</p>
+<p>几条实践结论：</p>
+<ul>
+<li>避免使用没有超时保障的无限期 <code>get()</code>。第三方接口卡住，你的调用线程会一起挂在那里。</li>
+<li><code>get(timeout)</code> 超时之后要不要 <code>cancel(true)</code>，看任务还有没有执行价值：查详情这类没人要结果了，取消掉省资源；写库、扣款这类，取消它反而可能造成状态不一致，那就让它跑完。</li>
+<li>捕获 <code>ExecutionException</code> 之后一定取 <code>getCause()</code>，别在 catch 里直接吞掉。</li>
+<li><code>get()</code> 可以反复调用，完成后再调会立刻返回同一个结果（或抛同一个异常）。</li>
+</ul>
+<h3 id="8-5-outcome-的可见性保障"><a href="#8-5-outcome-的可见性保障" class="headerlink" title="8.5 outcome 的可见性保障"></a>8.5 outcome 的可见性保障</h3><p>这一节把前面几篇的东西串起来：<code>FutureTask</code> 里 <code>state</code> 是 <code>volatile int</code>，但存结果的 <code>outcome</code> 却是个普通字段（源码注释写的是「non-volatile, protected by state reads&#x2F;writes」）。凭什么？</p>
+<p>因为它用的是 <strong>「状态发布」</strong> 这套写法：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">任务线程：                     等待线程：</span><br><span class="line">  outcome = 结果;               读 state</span><br><span class="line">  state = NORMAL;  (volatile 写)  if (state == NORMAL) 读 outcome</span><br></pre></td></tr></table></figure>
+
+<p><code>state</code> 的 volatile 写，会把「写 <code>outcome</code>」这个动作一并发布出去；等待线程通过 volatile 读 <code>state</code>，如果读到了 <code>NORMAL</code>，就一定能看到之前写入的 <code>outcome</code> 值。</p>
+<p>用一个 volatile 变量当门闩，把普通字段的写入一起带过去——这正是 JMM 里「happens-before」的典型用法，<code>ConcurrentHashMap</code> 的节点、AQS 的 <code>state</code> 都在用同一套思路。</p>
+<p>而且这层保障不只存在于实现里，<strong>Future 接口本身也规定了语义</strong>：异步计算中的动作，happens-before 于另一个线程从 <code>get()</code> 成功返回之后的动作。也就是说，只要你的 <code>get()</code> 正常返回了，任务线程在完成前做的所有写入（包括它自己改的共享变量）对你都是可见的。</p>
+<p>知道这一层，「为什么 <code>outcome</code> 不用 volatile」就能从 volatile 的发布语义推出来。</p>
+<h3 id="8-6-Future-的能力边界"><a href="#8-6-Future-的能力边界" class="headerlink" title="8.6 Future 的能力边界"></a>8.6 Future 的能力边界</h3><p><code>Future</code> 能做的只有一件事：<strong>提交之后，在某个时刻阻塞地取结果</strong>。</p>
+<p>先把一个常见误解改掉：并行提交三个任务、然后 <code>f1.get(); f2.get(); f3.get();</code>，<strong>总耗时并不是三者之和</strong>。这三个任务在提交后是同时跑的，第一个 <code>get()</code> 阻塞期间，另外两个也在推进，所以总耗时约等于最慢的那个。</p>
+<p>所以 <code>Future</code> 的问题在等待方式：<strong>调用方在等的时候什么也做不了</strong>：</p>
+<ul>
+<li>调用线程被占住。想在这段时间里做别的事，只能自己再开一个线程去等。</li>
+<li>无法编排依赖。「查到用户之后再查订单」，用 <code>Future</code> 写只能在中间插一个阻塞的 <code>get()</code>，又退回同步。</li>
+<li>异常要逐个处理。每个 <code>get()</code> 都得包一层 try-catch。</li>
+<li>无法从外部干预。除了 <code>cancel()</code>，没有别的办法在任务跑的过程中给它一个结果或兜底值。</li>
+</ul>
+<p><strong>还有一个比上面几条更隐蔽的问题：同池等待会把自己饿死。</strong></p>
+<p>假设线程池固定 2 个线程，任务 A 和任务 B 分别占满这两个线程，而它们各自又向<strong>同一个线程池</strong>提交子任务，然后调 <code>get()</code> 等子任务的结果：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">线程1: 任务A 提交子任务A&#x27; → get() 等 A&#x27;</span><br><span class="line">线程2: 任务B 提交子任务B&#x27; → get() 等 B&#x27;</span><br><span class="line">队列:  [A&#x27;, B&#x27;]  ← 没有线程能来取</span><br></pre></td></tr></table></figure>
+
+<p>两个 Worker 都在等，能解除等待的任务却躺在队列里没人执行。这不是两把锁互相等待的经典死锁，但效果一样——任务永远推进不下去。</p>
+<p>解决方向有三条：子任务用<strong>独立的线程池</strong>；不要在池内任务里<strong>阻塞等待</strong>同池任务；或者改用异步编排，根本不阻塞。</p>
+<p>前两条是「绕」，第三条是「改写法」——这正是 <code>CompletableFuture</code> 的入口。</p>
+<hr>
+<h2 id="九、CompletableFuture-的能力扩展"><a href="#九、CompletableFuture-的能力扩展" class="headerlink" title="九、CompletableFuture 的能力扩展"></a>九、CompletableFuture 的能力扩展</h2><p><code>CompletableFuture</code> 实现了 <code>Future</code> 和 <code>CompletionStage</code>，所以它首先是一个 <code>Future</code>，然后在这个基础上补了五块能力。</p>
+<h3 id="9-1-三种写法的对比"><a href="#9-1-三种写法的对比" class="headerlink" title="9.1 三种写法的对比"></a>9.1 三种写法的对比</h3><p>需求：查用户、查订单，两个任务各 200ms，最后拼装结果。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 写法一：串行，约 400ms</span></span><br><span class="line"><span class="type">User</span> <span class="variable">user</span> <span class="operator">=</span> userService.query(userId);</span><br><span class="line"><span class="type">Order</span> <span class="variable">order</span> <span class="operator">=</span> orderService.query(orderId);</span><br><span class="line"><span class="keyword">return</span> assemble(user, order);</span><br><span class="line"></span><br><span class="line"><span class="comment">// 写法二：Future 并行提交，调用方阻塞等待</span></span><br><span class="line">Future&lt;User&gt; fu = pool.submit(() -&gt; userService.query(userId));</span><br><span class="line">Future&lt;Order&gt; fo = pool.submit(() -&gt; orderService.query(orderId));</span><br><span class="line"><span class="type">User</span> <span class="variable">user</span> <span class="operator">=</span> fu.get();       <span class="comment">// 两个任务同时在跑，这里等最慢的那个</span></span><br><span class="line"><span class="type">Order</span> <span class="variable">order</span> <span class="operator">=</span> fo.get();     <span class="comment">// 通常已经完成，直接返回</span></span><br><span class="line"><span class="keyword">return</span> assemble(user, order);</span><br><span class="line"><span class="comment">// 总耗时约 200ms，和写法三一样快；区别是调用线程被占住了，异常要包两层 try</span></span><br><span class="line"></span><br><span class="line"><span class="comment">// 写法三：CompletableFuture 编排</span></span><br><span class="line">CompletableFuture&lt;User&gt; fu = CompletableFuture.supplyAsync(() -&gt; userService.query(userId), pool);</span><br><span class="line">CompletableFuture&lt;Order&gt; fo = CompletableFuture.supplyAsync(() -&gt; orderService.query(orderId), pool);</span><br><span class="line"></span><br><span class="line">CompletableFuture&lt;Result&gt; result = fu.thenCombine(fo, (u, o) -&gt; assemble(u, o))</span><br><span class="line">                                     .exceptionally(ex -&gt; fallback(ex));</span><br><span class="line"><span class="comment">// 耗时同样约 200ms，但调用线程不需要停在这里等</span></span><br></pre></td></tr></table></figure>
+
+<p>把后两种写法的差别说准：<strong>它们耗时相当，<code>CompletableFuture</code> 并不更快。</strong> 差别在于「谁在等」——<code>Future</code> 要求调用线程自己阻塞在 <code>get()</code> 上；<code>CompletableFuture</code> 把后续处理注册成回调，调用线程可以立刻回去干别的，等结果就绪时由执行线程接着往下推。</p>
+<table>
+<thead>
+<tr>
+<th>需求</th>
+<th><code>Future</code> 怎么做</th>
+<th><code>CompletableFuture</code> 怎么做</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>拿结果但不阻塞调用方</td>
+<td>只能 <code>get()</code> 干等</td>
+<td><code>thenApply</code> &#x2F; <code>thenAccept</code> 注册回调，完成后自动触发</td>
+</tr>
+<tr>
+<td>两个任务合并</td>
+<td>两个 <code>get()</code> 串行等</td>
+<td><code>thenCombine</code></td>
+</tr>
+<tr>
+<td>串行依赖（A 完再 B）</td>
+<td>中间插一个 <code>get()</code>，退化成同步</td>
+<td><code>thenCompose</code></td>
+</tr>
+<tr>
+<td>多个任务全等 &#x2F; 任一完成</td>
+<td>循环 <code>get()</code></td>
+<td><code>allOf</code> &#x2F; <code>anyOf</code></td>
+</tr>
+<tr>
+<td>异常兜底</td>
+<td>每个 <code>get()</code> 包 try-catch</td>
+<td><code>exceptionally</code> &#x2F; <code>handle</code> &#x2F; <code>whenComplete</code></td>
+</tr>
+<tr>
+<td>外部干预结果</td>
+<td>只有 <code>cancel()</code></td>
+<td><code>complete(value)</code> 主动给结果</td>
+</tr>
+</tbody></table>
+<h3 id="9-2-五项能力扩展"><a href="#9-2-五项能力扩展" class="headerlink" title="9.2 五项能力扩展"></a>9.2 五项能力扩展</h3><p><strong>一、不阻塞拿结果。</strong> <code>thenApply</code> 接收上一步结果、处理后继续往下传；<code>thenAccept</code> 只消费、不返回。</p>
+<p>这里有个必须说清的细节：<strong>回调不一定由「完成上游任务的那个线程」执行。</strong> 分三种情况：</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>执行线程</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>thenApply</code> &#x2F; <code>thenAccept</code> &#x2F; <code>thenRun</code></td>
+<td>上游完成时由完成它的线程执行；如果注册时上游<strong>已经完成</strong>，直接在注册回调的线程里执行</td>
+</tr>
+<tr>
+<td><code>thenApplyAsync</code></td>
+<td>提交到默认异步设施（通常是 <code>ForkJoinPool.commonPool()</code>）</td>
+</tr>
+<tr>
+<td><code>thenApplyAsync(fn, pool)</code></td>
+<td>提交到你指定的 Executor</td>
+</tr>
+</tbody></table>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">CompletableFuture&lt;String&gt; f = CompletableFuture.completedFuture(<span class="string">&quot;hello&quot;</span>);</span><br><span class="line">f.thenApply(v -&gt; &#123; System.out.println(Thread.currentThread().getName()); <span class="keyword">return</span> v; &#125;);</span><br><span class="line"><span class="comment">// 这里打印出的就是调用 thenApply 的那个线程</span></span><br></pre></td></tr></table></figure>
+
+<p>所以非 Async 版本<strong>既不保证切换线程，也不保证注册回调的调用立即返回</strong>（如果上游已经完成，回调会当场执行完）。这对 ThreadLocal 的可见范围有直接影响，后面 9.3 会用到。</p>
+<p><strong>二、串行编排。</strong> <code>thenCompose</code> 把「上一步的结果」喂给「下一步的任务」，形成流水线；<code>thenCombine</code> 则是两个独立任务都完成后合并。这是 <code>Future</code> 最无法优雅表达的部分。</p>
+<p><strong>三、多任务并行。</strong> <code>allOf</code> 等全部完成，<code>anyOf</code> 等任意一个完成。两个都有边界要记住：</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>行为</th>
+<th>容易误解的地方</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>allOf</code></td>
+<td>全部完成后才完成，返回 <code>CompletableFuture&lt;Void&gt;</code></td>
+<td>任一任务异常，聚合结果也异常完成；要拿各任务结果得回头对每个 future 调 <code>join()</code>（此时都已就绪，不会等）</td>
+</tr>
+<tr>
+<td><code>anyOf</code></td>
+<td>任一任务完成即完成，返回 <code>CompletableFuture&lt;Object&gt;</code></td>
+<td>「完成」包括异常完成，不一定是第一个成功的</td>
+</tr>
+</tbody></table>
+<p><code>anyOf</code> 这一行值得单独强调：<strong>它不是「多个服务并行查询，取第一个成功的结果」</strong>。如果最先结束的那个任务是抛异常的，<code>anyOf</code> 也会带着异常完成。要「跳过失败、取第一个成功」，得自己组合 <code>anyOf</code> 或逐个 <code>handle</code> 之后再做聚合。</p>
+<p>另外 <code>join()</code> 和 <code>get()</code> 的区别只有一点：<code>join()</code> 不抛受检的 <code>InterruptedException</code>，任务异常时抛的是非受检的 <code>CompletionException</code>，异常同样在 <code>getCause()</code> 里。</p>
+<p><strong>四、异常沿链传播。</strong> <code>exceptionally</code> 只在异常时兜底，<code>handle</code> 无论成败都执行并可以做转换。<code>whenComplete</code> 的定位是<strong>观察</strong>完成结果，通常用于日志、监控和资源处理——但不要理解成「绝对不改变后续状态」：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">CompletableFuture.completedFuture(<span class="string">&quot;success&quot;</span>)</span><br><span class="line">    .whenComplete((v, ex) -&gt; &#123; <span class="keyword">throw</span> <span class="keyword">new</span> <span class="title class_">RuntimeException</span>(<span class="string">&quot;日志处理失败&quot;</span>); &#125;)</span><br><span class="line">    .join();     <span class="comment">// 这里会抛异常</span></span><br></pre></td></tr></table></figure>
+
+<p>回调自身抛异常时，返回的新阶段同样会异常完成。所以准确的说法是：<strong>正常情况下 <code>whenComplete</code> 原样传递上游的结果或异常；如果它自己的回调出错，异常会沿着链继续往下传。</strong></p>
+<p><strong>五、可以从外部干预。</strong> <code>complete(value)</code> 允许在任务还没跑完时直接给一个结果（后续的真实结果会被忽略），常用于「超时兜底」和「手动降级」；<code>completeExceptionally(ex)</code> 则是主动让它失败。</p>
+<p>这里要和 <code>Future</code> 的 <code>cancel</code> 划清界限：</p>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th><code>FutureTask</code></th>
+<th><code>CompletableFuture</code></th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>cancel(false)</code></td>
+<td>尝试取消，不发送中断</td>
+<td>把结果置为取消状态</td>
+</tr>
+<tr>
+<td><code>cancel(true)</code></td>
+<td>尝试中断执行线程</td>
+<td>与 <code>cancel(false)</code> 基本相同，<strong>不会去中断底层任务</strong></td>
+</tr>
+<tr>
+<td>底层任务会不会停</td>
+<td>取决于任务是否响应中断</td>
+<td>需要另想办法，<code>CompletableFuture</code> 管不到</td>
+</tr>
+</tbody></table>
+<p><code>CompletableFuture</code> 并不持有、也不控制「产生这个结果的计算过程」——它只是个结果容器。所以 <code>cancel(true)</code> 里的 <code>mayInterruptIfRunning</code> 在这个实现上起不到中断线程的作用；同理，<code>complete(value)</code> 提前给结果，也不会让正在跑的那个任务停下来。</p>
+<h3 id="9-3-两个易忽略的边界"><a href="#9-3-两个易忽略的边界" class="headerlink" title="9.3 两个易忽略的边界"></a>9.3 两个易忽略的边界</h3><p><strong>第一个：不传线程池就用公共池。</strong></p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">CompletableFuture.supplyAsync(() -&gt; query(userId));            <span class="comment">// 走 ForkJoinPool.commonPool()</span></span><br><span class="line">CompletableFuture.supplyAsync(() -&gt; query(userId), myPool);    <span class="comment">// 用自己的池</span></span><br></pre></td></tr></table></figure>
+
+<p><code>commonPool()</code> 是全 JVM 共用的，默认并行度通常是「可用处理器数 - 1」。注意措辞：<strong>一个普通慢任务只会占住其中一个工作线程</strong>，真正危险的是<strong>大量阻塞任务</strong>同时打到公共池——那时所有用到公共池的代码会一起排队。这就是第七章「隔离」那条规矩的又一次应用：自己的任务，用自己命名的池。</p>
+<p>还有两个补充事实：公共池的并行度是可以配置的；JDK 8 里如果公共池无法提供至少两个并行线程，<code>CompletableFuture</code> 的默认异步任务会退化为新建线程来执行。</p>
+<p><strong>第二个：上下文不会自动跟到回调里。</strong></p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">UserContext.set(user);</span><br><span class="line">CompletableFuture.supplyAsync(() -&gt; &#123;</span><br><span class="line">    UserContext.get();   <span class="comment">// ← 这里多半是 null</span></span><br><span class="line">    ...</span><br><span class="line">&#125;, pool);</span><br></pre></td></tr></table></figure>
+
+<p>第五章的结论在这里重演，而且比 <code>Future</code> 更麻烦：<code>CompletableFuture</code> 一条链上可能经过好几个线程。</p>
+<p>结合 9.2 那张表看：</p>
+<ul>
+<li><code>supplyAsync(..., pool)</code> 在 <code>pool</code> 里跑，上下文不在；</li>
+<li>后续的 <code>thenApply</code> 可能在「完成上游的那个线程」里跑，也可能在「注册回调的线程」里跑——两种都可能不是你原本的请求线程；</li>
+<li><code>thenApplyAsync</code> 不指定 Executor 时，可能落到公共池。</li>
+</ul>
+<p>因此<strong>只包装入口那个线程池，并不保证整条链都拿到正确上下文</strong>。每个异步阶段用的是哪个执行器、上下文在哪个时刻被捕获，都要单独确认。这也是为什么 TTL 那类方案强调「包装的粒度」——包错了一层，链后面照样丢。</p>
+<p>另外，<code>CompletableFuture</code> 只是「组合多个 Future」，它不会自动帮你把阻塞变没：如果最后一步仍然要同步拿结果，<code>join()</code> &#x2F; <code>get()</code> 照样阻塞。它减少的是<strong>中间环节</strong>的等待。</p>
+<hr>
+<h2 id="十、总结"><a href="#十、总结" class="headerlink" title="十、总结"></a>十、总结</h2><p>回到开头那个问题：拦截器里拿到的 <code>userId</code>，该放哪？</p>
+<p>放全局变量不行，作用域太大，A 请求的数据会被 B 请求覆盖；层层传参也不行，中间的每一层都被塞进两个自己不用的参数。ThreadLocal 给的正好是「一个线程内可见」这一档——<strong>但它的隔离单位是线程，不是请求</strong>。</p>
+<p>于是线程池一出现，这个前提就被改写了：</p>
+<ul>
+<li>线程会跨任务复用，<code>Thread.exit()</code> 那条主动释放路径不会被触发，所以<strong>入口必须 set、出口必须 remove</strong>；复用期间 Entry 一直在，<code>initialValue</code> 不会再执行，残留的旧值会变成下一个请求读到的脏数据。</li>
+<li>更要紧的是，JDK 的三层清理机制靠「key 变 null」识别垃圾，而 <code>static final</code> 的 ThreadLocal 在静态字段强可达期间永远不会满足这个条件——<strong>它没法替你判断 value 的业务生命周期结束了没有，这件事只能你自己用 <code>remove()</code> 告诉它</strong>。</li>
+<li>需要跨线程传上下文时，<code>InheritableThreadLocal</code> 只在 <code>new Thread()</code> 那一刻拷贝，线程池里失效；要么显式传参，要么用 TTL 的「捕获—重放—还原」。</li>
+</ul>
+<p>线程池这一侧，真正的功夫不在机制，在参数：</p>
+<ul>
+<li>执行顺序是「核心线程 → 队列 → 非核心线程 → 拒绝」，<strong>队列满了才会扩线程</strong>，所以无界队列等于废掉了最大线程数。</li>
+<li>线程数按 <code>QPS × 耗时 × 冗余</code> 估一个起点，再看 P99、看下游容量、看切换开销去调。</li>
+<li>队列要有界，拒绝要有兜底，线程要有名字，关闭要有顺序。</li>
+</ul>
+<p>任务跑完，结果靠 <code>Future</code> 接回来。它是一个结果占位符，<code>get()</code> 用阻塞换取「异步执行 + 同步取值」；<code>submit</code> 提交的任务异常被当成结果存起来，<strong>不主动检查就容易被忽略</strong>。而 <code>Future</code> 只能让调用方停在那里等，于是有了 <code>CompletableFuture</code>——回调代替等待、编排代替嵌套、多任务聚合、异常沿链传播、<code>complete</code> 允许外部干预。</p>
+<p>三条主线收束：</p>
+<ul>
+<li><strong>上下文归线程</strong>，换来调用链干净；代价是生命周期跟着线程而不是跟着请求，只能靠 <code>remove()</code> 主动归还。</li>
+<li><strong>结果归任务</strong>，换来异步；代价是异常被推迟、被包装，不主动取就等于丢掉。</li>
+<li><strong>线程池是枢纽</strong>，它把线程变成共享资源，既放大了 ThreadLocal 的坑，也让「结果怎么回来」成为必须回答的问题。</li>
+</ul>
+<p>一句话记住：<strong>线程池拿走的从来不是线程，是「线程只属于你一次」这个前提。</strong></p>
+<p>至此，这个系列的五篇走完了一条完整的线：第 1 篇讲清楚「并发问题从哪来」，第 2 篇往下挖到 CPU 缓存和 JMM，第 3 篇讲用锁和 CAS 去保护共享，第 4 篇讲 AQS 怎么把排队和唤醒抽成框架，这一篇讲<strong>怎么绕开共享</strong>——以及绕开之后要还的那些债。</p>
+<p><strong>推荐阅读顺序</strong>：</p>
+<ol>
+<li>《Java 并发基础全解：从进程与线程到多线程、线程安全与死锁》</li>
+<li>《多线程为什么会读到旧值？从 CPU 缓存、JMM 到 volatile 的全链路拆解》</li>
+<li>《Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型》</li>
+<li>《AQS 同步器框架》</li>
+<li>本文</li>
+</ol>
+<hr>
+<h2 id="附：源码与参考资料"><a href="#附：源码与参考资料" class="headerlink" title="附：源码与参考资料"></a>附：源码与参考资料</h2><ul>
+<li>OpenJDK 8 — <a target="_blank" rel="noopener" href="https://github.com/openjdk/jdk8u/blob/master/jdk/src/share/classes/java/lang/ThreadLocal.java"><code>ThreadLocal.java</code></a></li>
+<li>OpenJDK 8 — <a target="_blank" rel="noopener" href="https://github.com/openjdk/jdk8u/blob/master/jdk/src/share/classes/java/lang/Thread.java"><code>Thread.java</code></a></li>
+<li>OpenJDK 8 — <a target="_blank" rel="noopener" href="https://github.com/openjdk/jdk8u/blob/master/jdk/src/share/classes/java/lang/InheritableThreadLocal.java"><code>InheritableThreadLocal.java</code></a></li>
+<li>OpenJDK 8 — <a target="_blank" rel="noopener" href="https://github.com/openjdk/jdk8u/blob/master/jdk/src/share/classes/java/util/concurrent/ThreadPoolExecutor.java"><code>ThreadPoolExecutor.java</code></a></li>
+<li>OpenJDK 8 — <a target="_blank" rel="noopener" href="https://github.com/openjdk/jdk8u/blob/master/jdk/src/share/classes/java/util/concurrent/FutureTask.java"><code>FutureTask.java</code></a></li>
+<li>OpenJDK 8 — <a target="_blank" rel="noopener" href="https://github.com/openjdk/jdk8u/blob/master/jdk/src/share/classes/java/util/concurrent/Executors.java"><code>Executors.java</code></a></li>
+<li>Java 8 API — <a target="_blank" rel="noopener" href="https://docs.oracle.com/javase/8/docs/api/java/lang/ref/package-summary.html"><code>java.lang.ref</code></a></li>
+<li>Alibaba — <a target="_blank" rel="noopener" href="https://github.com/alibaba/transmittable-thread-local">TransmittableThreadLocal</a></li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://LI-S-H.github.io">青山木</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://li-s-h.github.io/2026/11/30/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/">https://li-s-h.github.io/2026/11/30/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://LI-S-H.github.io" target="_blank">青山木</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/Java/">Java</a><a class="post-meta__tags" href="/tags/%E5%B9%B6%E5%8F%91/">并发</a><a class="post-meta__tags" href="/tags/%E7%BA%BF%E7%A8%8B%E6%B1%A0/">线程池</a><a class="post-meta__tags" href="/tags/ThreadLocal/">ThreadLocal</a><a class="post-meta__tags" href="/tags/InheritableThreadLocal/">InheritableThreadLocal</a><a class="post-meta__tags" href="/tags/ThreadPoolExecutor/">ThreadPoolExecutor</a><a class="post-meta__tags" href="/tags/Future/">Future</a><a class="post-meta__tags" href="/tags/CompletableFuture/">CompletableFuture</a></div><div class="post-share"><div class="social-share" data-image="/img/title-picture/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96.jpg" data-sites="facebook,x,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related full-width" href="/2026/11/25/Java%20%E5%B9%B6%E5%8F%91%EF%BC%9AAQS%20%E5%90%8C%E6%AD%A5%E5%99%A8%E6%A1%86%E6%9E%B6%E5%8E%9F%E7%90%86%E4%B8%8E%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90%EF%BC%88JDK%208%EF%BC%89/" title="Java 并发：AQS 同步器框架原理与源码分析（JDK 8）"><img class="cover" src="/img/title-picture/Java%20%E5%B9%B6%E5%8F%91%EF%BC%9AAQS%20%E5%90%8C%E6%AD%A5%E5%99%A8%E6%A1%86%E6%9E%B6%E5%8E%9F%E7%90%86%E4%B8%8E%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90%EF%BC%88JDK%208%EF%BC%89.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">Java 并发：AQS 同步器框架原理与源码分析（JDK 8）</div></div><div class="info-2"><div class="info-item-1">从 synchronized 缺失的中断、超时、公平与分类唤醒讲起，把 ReentrantLock、Semaphore、Condition、CountDownLatch 拆到同一套 AQS 排队机制上。</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/2026/10/16/Java%20%E5%B9%B6%E5%8F%91%E5%9F%BA%E7%A1%80%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%E8%BF%9B%E7%A8%8B%E4%B8%8E%E7%BA%BF%E7%A8%8B%E5%88%B0%E5%A4%9A%E7%BA%BF%E7%A8%8B%E3%80%81%E7%BA%BF%E7%A8%8B%E5%AE%89%E5%85%A8%E4%B8%8E%E6%AD%BB%E9%94%81/" title="Java 并发基础全解：从进程与线程到多线程、线程安全与死锁"><img class="cover" src="/img/title-picture/Java%20%E5%B9%B6%E5%8F%91%E5%9F%BA%E7%A1%80%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%E8%BF%9B%E7%A8%8B%E4%B8%8E%E7%BA%BF%E7%A8%8B%E5%88%B0%E5%A4%9A%E7%BA%BF%E7%A8%8B%E3%80%81%E7%BA%BF%E7%A8%8B%E5%AE%89%E5%85%A8%E4%B8%8E%E6%AD%BB%E9%94%81.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-10-16</div><div class="info-item-2">Java 并发基础全解：从进程与线程到多线程、线程安全与死锁</div></div><div class="info-2"><div class="info-item-1">并发是一座楼，地基是"进程与线程"。本文按"先概念、后原理、再问题"的顺序，从进程与线程是什么讲起，逐层拆开线程私有/共享的资源、Java 线程与操作系统线程的映射、并发与并行、多线程的收益与代价，直到线程生命周期、上下文切换、线程安全与死锁，配全流程图、状态转换表与可运行代码。</div></div></div></a><a class="pagination-related" href="/2026/11/25/Java%20%E5%B9%B6%E5%8F%91%EF%BC%9AAQS%20%E5%90%8C%E6%AD%A5%E5%99%A8%E6%A1%86%E6%9E%B6%E5%8E%9F%E7%90%86%E4%B8%8E%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90%EF%BC%88JDK%208%EF%BC%89/" title="Java 并发：AQS 同步器框架原理与源码分析（JDK 8）"><img class="cover" src="/img/title-picture/Java%20%E5%B9%B6%E5%8F%91%EF%BC%9AAQS%20%E5%90%8C%E6%AD%A5%E5%99%A8%E6%A1%86%E6%9E%B6%E5%8E%9F%E7%90%86%E4%B8%8E%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90%EF%BC%88JDK%208%EF%BC%89.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-11-25</div><div class="info-item-2">Java 并发：AQS 同步器框架原理与源码分析（JDK 8）</div></div><div class="info-2"><div class="info-item-1">从 synchronized 缺失的中断、超时、公平与分类唤醒讲起，把 ReentrantLock、Semaphore、Condition、CountDownLatch 拆到同一套 AQS 排队机制上。</div></div></div></a><a class="pagination-related" href="/2026/11/05/Java%20%E6%82%B2%E8%A7%82%E9%94%81%E4%B8%8E%E4%B9%90%E8%A7%82%E9%94%81%EF%BC%9A%E4%BB%8E%E6%A6%82%E5%BF%B5%E5%88%B0%20synchronized%E3%80%81CAS%20%E7%9A%84%E5%AE%9E%E7%8E%B0%E3%80%81%E4%BC%98%E5%8C%96%E4%B8%8E%E9%80%89%E5%9E%8B/" title="Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型"><img class="cover" src="/img/title-picture/Java%20%E6%82%B2%E8%A7%82%E9%94%81%E4%B8%8E%E4%B9%90%E8%A7%82%E9%94%81%EF%BC%9A%E4%BB%8E%E6%A6%82%E5%BF%B5%E5%88%B0%20synchronized%E3%80%81CAS%20%E7%9A%84%E5%AE%9E%E7%8E%B0%E3%80%81%E4%BC%98%E5%8C%96%E4%B8%8E%E9%80%89%E5%9E%8B.png" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-11-05</div><div class="info-item-2">Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型</div></div><div class="info-2"><div class="info-item-1">一段 i++ 代码引发的丢失更新，引出两条解决路线。本文先讲清问题的本质，再把悲观锁落到 synchronized 的对象头与 monitor，把乐观锁落到 CAS、版本号与 Atomic 原子类，最后讨论锁升级、自旋、阻塞排队与选型。</div></div></div></a><a class="pagination-related" href="/2026/10/15/%E4%B8%80%E6%96%87%E6%90%9E%E6%87%82%20Spring%20AI%20Alibaba%20Graph%EF%BC%9A%E7%8A%B6%E6%80%81%E9%A9%B1%E5%8A%A8%E7%9A%84%20AI%20Agent%20%E7%BC%96%E6%8E%92%E5%BC%95%E6%93%8E/" title="一文搞懂 Spring AI Alibaba Graph：状态驱动的 AI Agent 编排引擎"><img class="cover" src="/img/title-picture/%E4%B8%80%E6%96%87%E6%90%9E%E6%87%82%20Spring%20AI%20Alibaba%20Graph%EF%BC%9A%E7%8A%B6%E6%80%81%E9%A9%B1%E5%8A%A8%E7%9A%84%20AI%20Agent%20%E7%BC%96%E6%8E%92%E5%BC%95%E6%93%8E.png" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-10-15</div><div class="info-item-2">一文搞懂 Spring AI Alibaba Graph：状态驱动的 AI Agent 编排引擎</div></div><div class="info-2"><div class="info-item-1">从 ReAct 快速入门到核心概念拆解，讲透 Spring AI Alibaba Graph 状态驱动的图编排引擎：OverAllState、NodeAction、条件边与 Dispatcher、并行扇出扇入、Checkpoint 持久化与中断恢复（HITL），附完整装配示例与避坑清单。</div></div></div></a><a class="pagination-related" href="/2026/11/01/%E5%A4%9A%E7%BA%BF%E7%A8%8B%E4%B8%BA%E4%BB%80%E4%B9%88%E4%BC%9A%E8%AF%BB%E5%88%B0%E6%97%A7%E5%80%BC%EF%BC%9F%E4%BB%8E%20CPU%20%E7%BC%93%E5%AD%98%E3%80%81JMM%20%E5%88%B0%20volatile%20%E7%9A%84%E5%85%A8%E9%93%BE%E8%B7%AF%E6%8B%86%E8%A7%A3/" title="多线程为什么会读到旧值？从 CPU 缓存、JMM 到 volatile 的全链路拆解"><img class="cover" src="/img/title-picture/%E5%A4%9A%E7%BA%BF%E7%A8%8B%E4%B8%BA%E4%BB%80%E4%B9%88%E4%BC%9A%E8%AF%BB%E5%88%B0%E6%97%A7%E5%80%BC%EF%BC%9F%E4%BB%8E%20CPU%20%E7%BC%93%E5%AD%98%E3%80%81JMM%20%E5%88%B0%20volatile%20%E7%9A%84%E5%85%A8%E9%93%BE%E8%B7%AF%E6%8B%86%E8%A7%A3.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-11-01</div><div class="info-item-2">多线程为什么会读到旧值？从 CPU 缓存、JMM 到 volatile 的全链路拆解</div></div><div class="info-2"><div class="info-item-1">一段 flag 标志位的代码，线程 B 明明看到 flag=true，却可能打印出 a=0。本文先分清并发问题的两类根源——缓存/重排与线程交错，再从 CPU 三级缓存、指令重排序讲到 JMM 的主内存/本地内存、八种操作与 happens-before，最后落到 volatile 的可见性、内存屏障和 DCL 半初始化问题。</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/%E5%A4%B4%E5%83%8F.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">青山木</div><div class="author-info-description">正在学习Java后端开发＋智能体开发，希望能与大家多多交流</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">124</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">307</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">9</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/LI-S-H"><i class="fab fa-github"></i><span>Follow Me</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/LI-S-H" target="_blank" title="Github"><i class="fab fa-github" style="color: #24292e;"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">欢迎来到我的博客，记录学习与成长的点滴。</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81ThreadLocal-%E7%9A%84%E5%AE%9A%E4%B9%89%E4%B8%8E%E4%BD%9C%E7%94%A8%E5%9F%9F"><span class="toc-text">一、ThreadLocal 的定义与作用域</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81ThreadLocal-%E7%9A%84%E5%86%85%E9%83%A8%E5%AD%98%E5%82%A8%E7%BB%93%E6%9E%84"><span class="toc-text">二、ThreadLocal 的内部存储结构</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#2-1-%E4%B8%BA%E4%BB%80%E4%B9%88%E5%AE%B9%E5%99%A8%E7%94%B1%E7%BA%BF%E7%A8%8B%E6%8C%81%E6%9C%89"><span class="toc-text">2.1 为什么容器由线程持有</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-2-%E5%93%88%E5%B8%8C%E8%AE%A1%E7%AE%97%E4%B8%8E%E7%BA%BF%E6%80%A7%E6%8E%A2%E6%B5%8B"><span class="toc-text">2.2 哈希计算与线性探测</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-3-Entry-%E7%9A%84%E7%BB%93%E6%9E%84%E4%B8%8E%E5%BC%B1%E5%BC%95%E7%94%A8-key"><span class="toc-text">2.3 Entry 的结构与弱引用 key</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E5%86%85%E5%AD%98%E6%B3%84%E6%BC%8F%E7%9A%84%E6%88%90%E5%9B%A0%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%E7%9A%84%E6%94%BE%E5%A4%A7%E6%95%88%E5%BA%94"><span class="toc-text">三、内存泄漏的成因与线程池的放大效应</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#3-1-%E4%BB%80%E4%B9%88%E6%98%AF%E5%86%85%E5%AD%98%E6%B3%84%E6%BC%8F"><span class="toc-text">3.1 什么是内存泄漏</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-2-ThreadLocal-%E6%B3%84%E6%BC%8F%E9%9C%80%E8%A6%81%E6%BB%A1%E8%B6%B3%E4%BB%80%E4%B9%88%E6%9D%A1%E4%BB%B6"><span class="toc-text">3.2 ThreadLocal 泄漏需要满足什么条件</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-3-%E7%BA%BF%E7%A8%8B%E6%AD%A3%E5%B8%B8%E9%80%80%E5%87%BA%E6%97%B6%EF%BC%8CJDK-%E6%9C%89%E4%B8%80%E6%9D%A1%E4%B8%BB%E5%8A%A8%E9%87%8A%E6%94%BE%E8%B7%AF%E5%BE%84"><span class="toc-text">3.3 线程正常退出时，JDK 有一条主动释放路径</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-4-%E7%BA%BF%E7%A8%8B%E6%B1%A0%E7%BB%95%E8%BF%87%E4%BA%86%E8%BF%99%E6%9D%A1%E9%87%8A%E6%94%BE%E8%B7%AF%E5%BE%84"><span class="toc-text">3.4 线程池绕过了这条释放路径</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-5-%E7%BA%BF%E7%A8%8B%E6%B1%A1%E6%9F%93%EF%BC%9A%E6%AF%94%E6%B3%84%E6%BC%8F%E6%9B%B4%E6%97%A9%E6%9A%B4%E9%9C%B2%E7%9A%84%E9%97%AE%E9%A2%98"><span class="toc-text">3.5 线程污染：比泄漏更早暴露的问题</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-6-%E6%B3%84%E6%BC%8F%E7%9A%84%E4%B8%89%E7%A7%8D%E5%BD%A2%E6%80%81%E4%B8%8E-value-%E6%97%A0%E6%B3%95%E5%9B%9E%E6%94%B6%E7%9A%84%E5%8E%9F%E5%9B%A0"><span class="toc-text">3.6 泄漏的三种形态与 value 无法回收的原因</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-7-static-final-%E5%A3%B0%E6%98%8E%E7%9A%84%E5%BF%85%E8%A6%81%E6%80%A7"><span class="toc-text">3.7 static final 声明的必要性</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-8-%E4%BD%BF%E7%94%A8%E8%A7%84%E8%8C%83"><span class="toc-text">3.8 使用规范</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-9-%E5%B5%8C%E5%A5%97%E5%9C%BA%E6%99%AF%E4%B8%8B%E7%9A%84%E4%B8%8A%E4%B8%8B%E6%96%87%E6%81%A2%E5%A4%8D"><span class="toc-text">3.9 嵌套场景下的上下文恢复</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81JDK-%E7%9A%84%E4%B8%89%E5%B1%82%E6%B8%85%E7%90%86%E6%9C%BA%E5%88%B6"><span class="toc-text">四、JDK 的三层清理机制</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#4-1-%E4%B8%BA%E4%BB%80%E4%B9%88-key-%E5%BC%B1%E5%BC%95%E7%94%A8%E3%80%81value-%E5%BC%BA%E5%BC%95%E7%94%A8"><span class="toc-text">4.1 为什么 key 弱引用、value 强引用</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-2-%E4%B8%89%E5%B1%82%E6%B8%85%E7%90%86%E6%80%BB%E8%A7%88"><span class="toc-text">4.2 三层清理总览</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-3-run%EF%BC%9A%E8%BF%9E%E7%BB%AD%E5%8C%BA%E9%97%B4"><span class="toc-text">4.3 run：连续区间</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-4-%E6%B8%85%E7%90%86%E7%9A%84%E8%A7%A6%E5%8F%91%E6%97%B6%E6%9C%BA"><span class="toc-text">4.4 清理的触发时机</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-5-set-%E9%81%87%E5%88%B0%E8%84%8F%E6%A7%BD%EF%BC%9AreplaceStaleEntry-%E7%9A%84%E4%B8%89%E6%AD%A5"><span class="toc-text">4.5 set 遇到脏槽：replaceStaleEntry 的三步</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-6-%E5%8C%BA%E9%97%B4%E6%B8%85%E7%90%86%EF%BC%9AexpungeStaleEntry"><span class="toc-text">4.6 区间清理：expungeStaleEntry</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-7-%E5%90%AF%E5%8F%91%E5%BC%8F%E6%B8%85%E7%90%86%EF%BC%9AcleanSomeSlots"><span class="toc-text">4.7 启发式清理：cleanSomeSlots</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-8-get-%E4%B8%8E-remove-%E7%9A%84%E5%B7%AE%E5%BC%82"><span class="toc-text">4.8 get 与 remove 的差异</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-9-%E5%85%A8%E8%A1%A8%E6%B8%85%E7%90%86%E4%B8%8E%E6%89%A9%E5%AE%B9%E9%98%88%E5%80%BC"><span class="toc-text">4.9 全表清理与扩容阈值</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-10-%E8%87%AA%E5%8A%A8%E6%B8%85%E7%90%86%E5%AF%B9-static-final-%E7%9A%84%E5%B1%80%E9%99%90"><span class="toc-text">4.10 自动清理对 static final 的局限</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E8%B7%A8%E7%BA%BF%E7%A8%8B%E4%B8%8A%E4%B8%8B%E6%96%87%E4%BC%A0%E9%80%92%EF%BC%9AInheritableThreadLocal-%E4%B8%8E-TTL"><span class="toc-text">五、跨线程上下文传递：InheritableThreadLocal 与 TTL</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#5-1-%E5%85%B8%E5%9E%8B%E5%9C%BA%E6%99%AF%EF%BC%9A%E5%B9%B6%E8%A1%8C%E6%9F%A5%E8%AF%A2%E4%B8%8E%E4%B8%8A%E4%B8%8B%E6%96%87%E9%80%8F%E4%BC%A0"><span class="toc-text">5.1 典型场景：并行查询与上下文透传</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-2-InheritableThreadLocal-%E7%9A%84%E5%AE%9E%E7%8E%B0%E6%9C%BA%E5%88%B6"><span class="toc-text">5.2 InheritableThreadLocal 的实现机制</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-3-%E5%9C%A8%E7%BA%BF%E7%A8%8B%E6%B1%A0%E4%B8%AD%E5%A4%B1%E6%95%88%E7%9A%84%E5%8E%9F%E5%9B%A0"><span class="toc-text">5.3 在线程池中失效的原因</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-4-TTL-%E7%9A%84%E4%B8%89%E6%AD%A5%E6%9C%BA%E5%88%B6"><span class="toc-text">5.4 TTL 的三步机制</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-5-%E5%BF%AB%E7%85%A7%E5%90%8C%E6%A0%B7%E6%98%AF%E6%B5%85%E6%8B%B7%E8%B4%9D"><span class="toc-text">5.5 快照同样是浅拷贝</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-6-Restore-%E7%9A%84%E8%AF%AD%E4%B9%89%EF%BC%9A%E8%BF%98%E5%8E%9F%E8%80%8C%E9%9D%9E%E6%B8%85%E7%A9%BA"><span class="toc-text">5.6 Restore 的语义：还原而非清空</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-7-%E4%B8%A4%E7%A7%8D%E6%8E%A5%E5%85%A5%E6%96%B9%E5%BC%8F%E4%B8%8E%E6%8D%95%E8%8E%B7%E6%97%B6%E6%9C%BA"><span class="toc-text">5.7 两种接入方式与捕获时机</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-8-%E6%98%BE%E5%BC%8F%E4%BC%A0%E5%8F%82"><span class="toc-text">5.8 显式传参</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E7%BA%BF%E7%A8%8B%E6%B1%A0%E7%9A%84%E6%89%A7%E8%A1%8C%E6%9C%BA%E5%88%B6%E4%B8%8E%E7%BA%BF%E7%A8%8B%E7%94%9F%E5%91%BD%E5%91%A8%E6%9C%9F"><span class="toc-text">六、线程池的执行机制与线程生命周期</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#6-1-%E4%BB%BB%E5%8A%A1%E7%9A%84%E6%8F%90%E4%BA%A4%E4%B8%8E%E5%88%86%E9%85%8D%E6%B5%81%E7%A8%8B"><span class="toc-text">6.1 任务的提交与分配流程</span></a><ol class="toc-child"><li class="toc-item toc-level-4"><a class="toc-link" href="#%E4%BA%8C%E6%AC%A1%E6%A3%80%E6%9F%A5%EF%BC%9A%E5%85%A5%E9%98%9F%E6%88%90%E5%8A%9F%E4%B8%8D%E7%AD%89%E4%BA%8E%E4%BB%BB%E5%8A%A1%E4%B8%80%E5%AE%9A%E4%BC%9A%E8%A2%AB%E6%89%A7%E8%A1%8C"><span class="toc-text">二次检查：入队成功不等于任务一定会被执行</span></a></li><li class="toc-item toc-level-4"><a class="toc-link" href="#ctl%EF%BC%9A%E4%B8%80%E4%B8%AA-int-%E8%A3%85%E4%B8%A4%E6%A0%B7%E4%B8%9C%E8%A5%BF"><span class="toc-text">ctl：一个 int 装两样东西</span></a></li></ol></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-2-%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%EF%BC%9AWorker-%E7%9A%84%E4%BB%BB%E5%8A%A1%E5%BE%AA%E7%8E%AF"><span class="toc-text">6.2 线程复用：Worker 的任务循环</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-3-%E4%B8%83%E4%B8%AA%E6%A0%B8%E5%BF%83%E5%8F%82%E6%95%B0"><span class="toc-text">6.3 七个核心参数</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-4-%E5%86%85%E7%BD%AE%E7%BA%BF%E7%A8%8B%E6%B1%A0%E7%9A%84%E9%97%AE%E9%A2%98"><span class="toc-text">6.4 内置线程池的问题</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E7%BA%BF%E7%A8%8B%E6%B1%A0%E7%9A%84%E5%8F%82%E6%95%B0%E9%85%8D%E7%BD%AE%E4%B8%8E%E7%94%9F%E4%BA%A7%E5%AE%9E%E8%B7%B5"><span class="toc-text">七、线程池的参数配置与生产实践</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#7-1-%E7%BA%BF%E7%A8%8B%E6%95%B0%E7%9A%84%E4%BC%B0%E7%AE%97"><span class="toc-text">7.1 线程数的估算</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-2-%E9%98%9F%E5%88%97%E5%AE%B9%E9%87%8F%E7%9A%84%E7%A1%AE%E5%AE%9A"><span class="toc-text">7.2 队列容量的确定</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-3-%E5%9B%9B%E7%A7%8D%E6%8B%92%E7%BB%9D%E7%AD%96%E7%95%A5"><span class="toc-text">7.3 四种拒绝策略</span></a><ol class="toc-child"><li class="toc-item toc-level-4"><a class="toc-link" href="#CallerRunsPolicy-%E4%BC%9A%E7%A0%B4%E5%9D%8F%E9%9A%94%E7%A6%BB%EF%BC%8C%E8%BF%98%E5%8F%AF%E8%83%BD%E8%B7%A8%E7%BA%BF%E7%A8%8B%E8%AF%BB%E5%88%B0-ThreadLocal"><span class="toc-text">CallerRunsPolicy 会破坏隔离，还可能跨线程读到 ThreadLocal</span></a></li></ol></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-4-%E6%8B%92%E7%BB%9D%E5%90%8E%E7%9A%84%E5%85%9C%E5%BA%95%E6%96%B9%E6%A1%88"><span class="toc-text">7.4 拒绝后的兜底方案</span></a><ol class="toc-child"><li class="toc-item toc-level-4"><a class="toc-link" href="#7-4-1-%E6%8B%92%E7%BB%9D%E4%BB%BB%E5%8A%A1%E4%B8%8E-Future-%E7%9A%84%E7%8A%B6%E6%80%81"><span class="toc-text">7.4.1 拒绝任务与 Future 的状态</span></a></li></ol></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-5-%E7%BA%BF%E7%A8%8B%E5%B7%A5%E5%8E%82"><span class="toc-text">7.5 线程工厂</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-6-%E7%BA%BF%E7%A8%8B%E6%B1%A0%E9%9A%94%E7%A6%BB"><span class="toc-text">7.6 线程池隔离</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-7-%E7%9B%91%E6%8E%A7%E6%8C%87%E6%A0%87%E4%B8%8E%E5%B8%B8%E8%A7%81%E7%8E%B0%E8%B1%A1"><span class="toc-text">7.7 监控指标与常见现象</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-8-%E5%8A%A8%E6%80%81%E8%B0%83%E5%8F%82%E4%B8%8E%E4%BC%98%E9%9B%85%E5%85%B3%E9%97%AD"><span class="toc-text">7.8 动态调参与优雅关闭</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AB%E3%80%81Future-%E7%9A%84%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96%E6%9C%BA%E5%88%B6"><span class="toc-text">八、Future 的结果获取机制</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#8-1-Future-%E7%9A%84%E6%8E%A5%E5%8F%A3%E5%AE%9A%E4%B9%89"><span class="toc-text">8.1 Future 的接口定义</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#8-2-execute-%E4%B8%8E-submit-%E7%9A%84%E5%BC%82%E5%B8%B8%E5%B7%AE%E5%BC%82"><span class="toc-text">8.2 execute 与 submit 的异常差异</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#8-3-FutureTask-%E7%9A%84%E7%BB%93%E6%9E%84%E4%B8%8E%E7%8A%B6%E6%80%81%E6%9C%BA"><span class="toc-text">8.3 FutureTask 的结构与状态机</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#8-4-%E4%BD%BF%E7%94%A8%E4%B8%AD%E7%9A%84%E5%9B%9B%E4%B8%AA%E9%97%AE%E9%A2%98"><span class="toc-text">8.4 使用中的四个问题</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#8-5-outcome-%E7%9A%84%E5%8F%AF%E8%A7%81%E6%80%A7%E4%BF%9D%E9%9A%9C"><span class="toc-text">8.5 outcome 的可见性保障</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#8-6-Future-%E7%9A%84%E8%83%BD%E5%8A%9B%E8%BE%B9%E7%95%8C"><span class="toc-text">8.6 Future 的能力边界</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B9%9D%E3%80%81CompletableFuture-%E7%9A%84%E8%83%BD%E5%8A%9B%E6%89%A9%E5%B1%95"><span class="toc-text">九、CompletableFuture 的能力扩展</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#9-1-%E4%B8%89%E7%A7%8D%E5%86%99%E6%B3%95%E7%9A%84%E5%AF%B9%E6%AF%94"><span class="toc-text">9.1 三种写法的对比</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#9-2-%E4%BA%94%E9%A1%B9%E8%83%BD%E5%8A%9B%E6%89%A9%E5%B1%95"><span class="toc-text">9.2 五项能力扩展</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#9-3-%E4%B8%A4%E4%B8%AA%E6%98%93%E5%BF%BD%E7%95%A5%E7%9A%84%E8%BE%B9%E7%95%8C"><span class="toc-text">9.3 两个易忽略的边界</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%8D%81%E3%80%81%E6%80%BB%E7%BB%93"><span class="toc-text">十、总结</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E9%99%84%EF%BC%9A%E6%BA%90%E7%A0%81%E4%B8%8E%E5%8F%82%E8%80%83%E8%B5%84%E6%96%99"><span class="toc-text">附：源码与参考资料</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/2026/11/30/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/" title="ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取"><img src="/img/title-picture/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取"/></a><div class="content"><a class="title" href="/2026/11/30/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/" title="ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取">ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取</a><time datetime="2026-11-30T13:00:00.000Z" title="发表于 2026-11-30 21:00:00">2026-11-30</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/25/Java%20%E5%B9%B6%E5%8F%91%EF%BC%9AAQS%20%E5%90%8C%E6%AD%A5%E5%99%A8%E6%A1%86%E6%9E%B6%E5%8E%9F%E7%90%86%E4%B8%8E%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90%EF%BC%88JDK%208%EF%BC%89/" title="Java 并发：AQS 同步器框架原理与源码分析（JDK 8）"><img src="/img/title-picture/Java%20%E5%B9%B6%E5%8F%91%EF%BC%9AAQS%20%E5%90%8C%E6%AD%A5%E5%99%A8%E6%A1%86%E6%9E%B6%E5%8E%9F%E7%90%86%E4%B8%8E%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90%EF%BC%88JDK%208%EF%BC%89.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Java 并发：AQS 同步器框架原理与源码分析（JDK 8）"/></a><div class="content"><a class="title" href="/2026/11/25/Java%20%E5%B9%B6%E5%8F%91%EF%BC%9AAQS%20%E5%90%8C%E6%AD%A5%E5%99%A8%E6%A1%86%E6%9E%B6%E5%8E%9F%E7%90%86%E4%B8%8E%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90%EF%BC%88JDK%208%EF%BC%89/" title="Java 并发：AQS 同步器框架原理与源码分析（JDK 8）">Java 并发：AQS 同步器框架原理与源码分析（JDK 8）</a><time datetime="2026-11-25T15:00:00.000Z" title="发表于 2026-11-25 23:00:00">2026-11-25</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/05/Java%20%E6%82%B2%E8%A7%82%E9%94%81%E4%B8%8E%E4%B9%90%E8%A7%82%E9%94%81%EF%BC%9A%E4%BB%8E%E6%A6%82%E5%BF%B5%E5%88%B0%20synchronized%E3%80%81CAS%20%E7%9A%84%E5%AE%9E%E7%8E%B0%E3%80%81%E4%BC%98%E5%8C%96%E4%B8%8E%E9%80%89%E5%9E%8B/" title="Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型"><img src="/img/title-picture/Java%20%E6%82%B2%E8%A7%82%E9%94%81%E4%B8%8E%E4%B9%90%E8%A7%82%E9%94%81%EF%BC%9A%E4%BB%8E%E6%A6%82%E5%BF%B5%E5%88%B0%20synchronized%E3%80%81CAS%20%E7%9A%84%E5%AE%9E%E7%8E%B0%E3%80%81%E4%BC%98%E5%8C%96%E4%B8%8E%E9%80%89%E5%9E%8B.png" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型"/></a><div class="content"><a class="title" href="/2026/11/05/Java%20%E6%82%B2%E8%A7%82%E9%94%81%E4%B8%8E%E4%B9%90%E8%A7%82%E9%94%81%EF%BC%9A%E4%BB%8E%E6%A6%82%E5%BF%B5%E5%88%B0%20synchronized%E3%80%81CAS%20%E7%9A%84%E5%AE%9E%E7%8E%B0%E3%80%81%E4%BC%98%E5%8C%96%E4%B8%8E%E9%80%89%E5%9E%8B/" title="Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型">Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型</a><time datetime="2026-11-05T15:00:00.000Z" title="发表于 2026-11-05 23:00:00">2026-11-05</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/01/%E5%A4%9A%E7%BA%BF%E7%A8%8B%E4%B8%BA%E4%BB%80%E4%B9%88%E4%BC%9A%E8%AF%BB%E5%88%B0%E6%97%A7%E5%80%BC%EF%BC%9F%E4%BB%8E%20CPU%20%E7%BC%93%E5%AD%98%E3%80%81JMM%20%E5%88%B0%20volatile%20%E7%9A%84%E5%85%A8%E9%93%BE%E8%B7%AF%E6%8B%86%E8%A7%A3/" title="多线程为什么会读到旧值？从 CPU 缓存、JMM 到 volatile 的全链路拆解"><img src="/img/title-picture/%E5%A4%9A%E7%BA%BF%E7%A8%8B%E4%B8%BA%E4%BB%80%E4%B9%88%E4%BC%9A%E8%AF%BB%E5%88%B0%E6%97%A7%E5%80%BC%EF%BC%9F%E4%BB%8E%20CPU%20%E7%BC%93%E5%AD%98%E3%80%81JMM%20%E5%88%B0%20volatile%20%E7%9A%84%E5%85%A8%E9%93%BE%E8%B7%AF%E6%8B%86%E8%A7%A3.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="多线程为什么会读到旧值？从 CPU 缓存、JMM 到 volatile 的全链路拆解"/></a><div class="content"><a class="title" href="/2026/11/01/%E5%A4%9A%E7%BA%BF%E7%A8%8B%E4%B8%BA%E4%BB%80%E4%B9%88%E4%BC%9A%E8%AF%BB%E5%88%B0%E6%97%A7%E5%80%BC%EF%BC%9F%E4%BB%8E%20CPU%20%E7%BC%93%E5%AD%98%E3%80%81JMM%20%E5%88%B0%20volatile%20%E7%9A%84%E5%85%A8%E9%93%BE%E8%B7%AF%E6%8B%86%E8%A7%A3/" title="多线程为什么会读到旧值？从 CPU 缓存、JMM 到 volatile 的全链路拆解">多线程为什么会读到旧值？从 CPU 缓存、JMM 到 volatile 的全链路拆解</a><time datetime="2026-11-01T15:00:00.000Z" title="发表于 2026-11-01 23:00:00">2026-11-01</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/10/29/RAG%20%E4%B8%BA%E4%BB%80%E4%B9%88%E7%AD%94%E4%B8%8D%E5%87%BA%E5%85%A8%E5%B1%80%E5%92%8C%E5%85%B3%E8%81%94%EF%BC%9FGraphRAG%20%E4%B8%8E%20LightRAG%20%E5%85%A8%E9%93%BE%E8%B7%AF%E6%8B%86%E8%A7%A3/" title="RAG为什么答不出全局性和关联性问题? GraphRAG 与 LightRAG 全链路拆解"><img src="/img/title-picture/RAG%20%E4%B8%BA%E4%BB%80%E4%B9%88%E7%AD%94%E4%B8%8D%E5%87%BA%E5%85%A8%E5%B1%80%E5%92%8C%E5%85%B3%E8%81%94%20GraphRAG%20%E4%B8%8E%20LightRAG%20%E5%85%A8%E9%93%BE%E8%B7%AF%E6%8B%86%E8%A7%A3.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="RAG为什么答不出全局性和关联性问题? GraphRAG 与 LightRAG 全链路拆解"/></a><div class="content"><a class="title" href="/2026/10/29/RAG%20%E4%B8%BA%E4%BB%80%E4%B9%88%E7%AD%94%E4%B8%8D%E5%87%BA%E5%85%A8%E5%B1%80%E5%92%8C%E5%85%B3%E8%81%94%EF%BC%9FGraphRAG%20%E4%B8%8E%20LightRAG%20%E5%85%A8%E9%93%BE%E8%B7%AF%E6%8B%86%E8%A7%A3/" title="RAG为什么答不出全局性和关联性问题? GraphRAG 与 LightRAG 全链路拆解">RAG为什么答不出全局性和关联性问题? GraphRAG 与 LightRAG 全链路拆解</a><time datetime="2026-10-29T15:30:00.000Z" title="发表于 2026-10-29 23:30:00">2026-10-29</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2025 - 2026 By 青山木</span><span class="framework-info"><span>框架 </span><a target="_blank" rel="noopener" href="https://hexo.io">Hexo 7.3.0</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly 5.5.4</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.5.4"></script><script src="/js/main.js?v=5.5.4"></script><div class="js-pjax"></div><script>
+(function() {
+  /* 仅在首页标题上方插入头像 */
+  if (window.location.pathname !== '/' && !window.location.pathname.endsWith('/index.html')) return;
+  var siteTitle = document.getElementById('site-title');
+  if (siteTitle) {
+    var avatar = document.createElement('img');
+    avatar.src = '/img/头像.jpg';
+    avatar.alt = 'avatar';
+    avatar.className = 'avatar-img';
+    siteTitle.parentNode.insertBefore(avatar, siteTitle);
+  }
+})();
+</script>
+<script>
+(function() {
+  function initMermaid() {
+    if (window.mermaid) return Promise.resolve();
+    return new Promise(function(resolve, reject) {
+      var script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js';
+      script.onload = function() {
+        mermaid.initialize({
+          startOnLoad: false,
+          // 图表主题固定，避免站点深浅色切换时重新解析整篇文章的所有 Mermaid 图。
+          theme: 'dark',
+          securityLevel: 'loose'
+        });
+        resolve();
+      };
+      script.onerror = reject;
+      document.head.appendChild(script);
+    });
+  }
+
+  // Mermaid 会异步改变文章高度；目录跳转必须等所有图表完成布局后再读取标题位置。
+  window.mermaidReady = Promise.resolve();
+  var renderSequence = 0;
+
+  function waitForStableLayout() {
+    return new Promise(function(resolve) {
+      requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+          // 让 SVG 内的 foreignObject 完成一次实际布局，再刷新 Butterfly 的标题位置缓存。
+          setTimeout(resolve, 50);
+        });
+      });
+    });
+  }
+
+  function showMermaidSource(pre) {
+    pre.hidden = false;
+    pre.style.display = 'block';
+    pre.style.color = '#d32f2f';
+    pre.style.whiteSpace = 'pre-wrap';
+    pre.style.fontSize = '13px';
+  }
+
+  function refreshTocPositions() {
+    // Butterfly 只在 resize 时重新缓存标题坐标。
+    window.dispatchEvent(new Event('resize'));
+    document.dispatchEvent(new CustomEvent('mermaid:rendered'));
+  }
+
+  function renderMermaidDiagrams() {
+    var wraps = document.querySelectorAll('#article-container .mermaid-wrap');
+    if (wraps.length === 0) {
+      window.mermaidReady = Promise.resolve();
+      return window.mermaidReady;
+    }
+
+    var renderTask = initMermaid().then(function() {
+      return Promise.all(Array.prototype.map.call(wraps, function(wrap, index) {
+        var pre = wrap.querySelector('pre.mermaid-src');
+        if (!pre || pre.dataset.rendered === 'true') return Promise.resolve();
+
+        var code = pre.textContent;
+        var id = 'mermaid-' + index + '-' + (++renderSequence);
+        return Promise.resolve().then(function() {
+          return mermaid.render(id, code);
+        }).then(function(result) {
+          pre.dataset.rendered = 'true';
+          pre.style.display = 'none';
+          var div = document.createElement('div');
+          div.innerHTML = result.svg;
+          wrap.insertBefore(div.firstChild, pre.nextSibling);
+        }).catch(function(err) {
+          console.error('[Mermaid] Block #' + index + ' render failed:', err);
+          showMermaidSource(pre);
+        });
+      }));
+    }).then(function() {
+      return waitForStableLayout();
+    }).then(function() {
+      refreshTocPositions();
+    }).catch(function(err) {
+      console.error('[Mermaid] Failed to load mermaid.js:', err);
+      wraps.forEach(function(wrap) {
+        var pre = wrap.querySelector('pre.mermaid-src');
+        if (pre) showMermaidSource(pre);
+      });
+    });
+
+    window.mermaidReady = renderTask;
+    return renderTask;
+  }
+
+  // 页面加载完成后渲染
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', renderMermaidDiagrams);
+  } else {
+    renderMermaidDiagrams();
+  }
+
+  // 拦截目录点击：若图表仍在渲染，等待布局稳定后按实时坐标滚动。
+  // 使用捕获阶段，避免 Butterfly 先按渲染前的坐标启动平滑滚动。
+  var tocNavigationSequence = 0;
+  document.addEventListener('click', function(e) {
+    var link = e.target.closest('#card-toc .toc-link');
+    if (!link) return;
+
+    var href = link.getAttribute('href') || '';
+    var hashIndex = href.indexOf('#');
+    if (hashIndex < 0) return;
+
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    var navigationSequence = ++tocNavigationSequence;
+    var headingId = decodeURI(href.slice(hashIndex + 1));
+
+    (window.mermaidReady || Promise.resolve()).then(function() {
+      return waitForStableLayout();
+    }).then(function() {
+      if (navigationSequence !== tocNavigationSequence) return;
+      var heading = document.getElementById(headingId);
+      if (!heading) return;
+
+      // 使用点击时的实际位置，避免异步 SVG 插入改变标题高度后跳错章节。
+      var top = heading.getBoundingClientRect().top + window.scrollY;
+      if (window.btf && window.btf.scrollToDest) {
+        window.btf.scrollToDest(top, 300);
+      } else {
+        window.scrollTo({ top: top, behavior: 'smooth' });
+      }
+    });
+  }, true);
+
+})();
+</script>
+<script id="canvas_nest" defer="defer" color="107,159,255" opacity="0.6" zIndex="-1" count="99" mobile="false" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-nest.min.js"></script></div></body></html>
