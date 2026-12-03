@@ -1,0 +1,1241 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="dark"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错 | 青山木</title><meta name="author" content="青山木"><meta name="copyright" content="青山木"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#0d1117"><meta name="description" content="从一个 new 出发，讲清运行时数据区为什么按线程共享和私有划分、堆与元空间各存什么、对象头和栈帧怎么组成、直接内存落在哪，并用一个 main 方法把这些内存区域串起来。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错">
+<meta property="og:url" content="https://li-s-h.github.io/2026/12/03/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/index.html">
+<meta property="og:site_name" content="青山木">
+<meta property="og:description" content="从一个 new 出发，讲清运行时数据区为什么按线程共享和私有划分、堆与元空间各存什么、对象头和栈帧怎么组成、直接内存落在哪，并用一个 main 方法把这些内存区域串起来。">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://li-s-h.github.io/img/title-picture/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99.jpg">
+<meta property="article:published_time" content="2026-12-03T02:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-03T10:48:00.454Z">
+<meta property="article:author" content="青山木">
+<meta property="article:tag" content="堆">
+<meta property="article:tag" content="Java">
+<meta property="article:tag" content="JVM">
+<meta property="article:tag" content="内存区域">
+<meta property="article:tag" content="虚拟机栈">
+<meta property="article:tag" content="栈帧">
+<meta property="article:tag" content="方法区">
+<meta property="article:tag" content="元空间">
+<meta property="article:tag" content="直接内存">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://li-s-h.github.io/img/title-picture/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99.jpg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错",
+  "url": "https://li-s-h.github.io/2026/12/03/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/",
+  "image": "https://li-s-h.github.io/img/title-picture/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99.jpg",
+  "datePublished": "2026-12-03T02:00:00.000Z",
+  "dateModified": "2026-12-03T10:48:00.454Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "青山木",
+      "url": "https://LI-S-H.github.io"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/%E5%A4%B4%E5%83%8F.jpg"><link rel="canonical" href="https://li-s-h.github.io/2026/12/03/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="stylesheet" href="/css/index.css?v=5.5.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.1.0/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0d1117')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', 'ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          theme === 'dark' ? activateDarkMode() : theme === 'light' ? activateLightMode() : null
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: undefined,
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":false,"highlightFullpage":false,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: false,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><style>
+  #site-title { font-size: 1.76em !important; }
+  #subtitle { font-size: 0.88em !important; }
+
+  /* 卡片悬停放大 + 辉光 */
+  #recent-posts .recent-post-item {
+    transition: transform .3s ease, box-shadow .3s ease, border-color .3s ease;
+  }
+  #recent-posts .recent-post-item:hover {
+    transform: scale(1.025) !important;
+    border-color: rgba(107,159,255,0.5) !important;
+    box-shadow: 0 0 0 1px rgba(107,159,255,0.15),
+                0 0 45px rgba(107,159,255,0.12),
+                0 8px 30px rgba(0,0,0,0.4) !important;
+  }
+
+  /* 首页标题上方头像 */
+  #site-info .avatar-img {
+    display: block;
+    width: 144px;
+    height: 144px;
+    border-radius: 50%;
+    margin: 0 auto 20px;
+    border: 3px solid rgba(107,159,255,0.6);
+    box-shadow: 0 0 30px rgba(107,159,255,0.35),
+                0 0 60px rgba(107,159,255,0.15),
+                0 4px 20px rgba(0,0,0,0.25);
+    object-fit: cover;
+    transition: box-shadow .4s ease, border-color .4s ease;
+  }
+  #site-info .avatar-img:hover {
+    border-color: rgba(107,159,255,0.9);
+    box-shadow: 0 0 40px rgba(107,159,255,0.5),
+                0 0 80px rgba(107,159,255,0.25),
+                0 4px 20px rgba(0,0,0,0.25);
+  }
+
+  /* Mermaid 图表容器样式 */
+  .mermaid-wrap {
+    position: relative;
+    /* 图表固定使用深色画布，主题切换无需销毁并重绘所有 SVG。 */
+    background: #1e1e1e !important;
+    padding: 12px !important;
+    border-radius: 8px !important;
+    border: 1px solid #444 !important;
+    text-align: center;
+    margin: 0 0 20px 0;
+    overflow-x: auto;
+  }
+  .mermaid-wrap > svg {
+    max-width: 100%;
+    height: auto;
+    display: block;
+    margin: 0 auto;
+  }
+  /* 深色图表画布在两种站点主题下保持一致，避免切换时重排。 */
+  [data-theme="dark"] .mermaid-wrap {
+    background: #1e1e1e !important;
+    border-color: #444 !important;
+  }
+</style>
+<meta name="generator" content="Hexo 7.3.0"></head><body><div class="bg-animation" id="web_bg" style="background-image: url(/img/%E8%83%8C%E6%99%AF%E5%9B%BE2.webp);"></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/title-picture/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">青山木</span></a><a class="nav-page-title" href="/"><span class="site-name">JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"></div></nav><div id="post-info"><h1 class="post-title">JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-12-03T02:00:00.000Z" title="发表于 2026-12-03 10:00:00">2026-12-03</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-12-03T10:48:00.454Z" title="更新于 2026-12-03 18:48:00">2026-12-03</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/Java/">Java</a></span></div><div class="meta-secondline"></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><p><strong>【版本说明】</strong> 本文基于 JDK 8 与 64 位 HotSpot，涉及 JDK 7 &#x2F; 9 &#x2F; 15 &#x2F; 18 的差异会单独标注。垃圾回收只讲对象去向和可达性分析的定义，算法、三色标记与收集器留到后续文章。对象头、TLAB 等内容属于 HotSpot 实现，不是虚拟机规范的强制要求，出现规范与实现不一致时会说明。</p>
+<blockquote>
+<p>先看一段再普通不过的代码。</p>
+</blockquote>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">Demo</span> &#123;</span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">static</span> <span class="keyword">void</span> <span class="title function_">main</span><span class="params">(String[] args)</span> &#123;</span><br><span class="line">        <span class="type">Order</span> <span class="variable">order</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">Order</span>(<span class="number">1L</span>, <span class="number">99</span>);</span><br><span class="line">        System.out.println(<span class="string">&quot;created: &quot;</span> + order);</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>用 <code>-Xms512m -Xmx512m</code> 跑起来。多数人会觉得这条 <code>new</code> 只是往堆里塞了一个对象：分配、使用、方法结束就回收，一句话讲完。</p>
+<p>把执行过程拆开，事情没这么简单。执行 <code>main</code> 的线程要有一份私有的虚拟机栈，记录执行到哪一行、局部变量表里放了什么；JVM 要先在元空间里确认 <code>Order</code> 的类结构和方法字节码；分配时对象落进堆的 Eden 区，之后每一次方法调用，还得回到元空间查类元数据；<code>&quot;created: &quot;</code> 这样的字面量，在类加载或首次使用时就进了字符串常量池。一条 <code>new</code> 从头走到尾，数据要在几块区域之间来回穿梭，每一块负责一段，缺一段流程就断。这些区域的名字，第 1 章逐个定义。</p>
+<p>所以别把 JVM 内存看成「几块区域各放各的」静态拼图。它更像一套按生命周期和线程访问方式切出来的运转机制：谁在什么时候把什么放到哪、谁看得见、谁负责清理。</p>
+<p>问题不在记不住分区名字，而在没搞清每块区域「存什么、谁管理、什么时候会炸」。本文按这条线展开：第 1 章给全景和划分依据；第 2 到 4 章讲共享区，依次是堆、方法区与元空间、堆中的对象；第 5 到 6 章讲线程私有区，先分三块区域，再拆栈帧；第 7 章补直接内存；第 8 章用一个 main 方法把这些区域串起来；第 9 章收口。GC 算法、类加载全过程、JIT 只提名字，不展开。</p>
+<p><strong>阅读路线</strong>：只关心对象布局的读者读 1、2、4；只关心线程崩溃的读者读 1、5；想先看整体串联的读者可以读完第 1 章后直接跳到第 8 章，再回头补细节。</p>
+<hr>
+<h2 id="一、JVM-为什么要把内存分区"><a href="#一、JVM-为什么要把内存分区" class="headerlink" title="一、JVM 为什么要把内存分区"></a>一、JVM 为什么要把内存分区</h2><p>JVM 的职责可以概括成三件：加载 class 文件、执行字节码、管理运行时内存。前两件都依赖第三件——字节码要执行，类结构、对象、局部变量和返回值都得有地方放。这些地方的划分方式，就是运行时数据区。</p>
+<p>开头那条 <code>new</code> 已经把问题摆出来了：同一次执行里，对象、类结构、执行状态、字面量，四类数据的生命周期和访问方式完全不同。分区要解决的是它们各自放哪、按什么规则管，以及彼此之间怎么找到对方——和背下几个区域名字没有关系。</p>
+<h3 id="1-1-五块运行时数据区"><a href="#1-1-五块运行时数据区" class="headerlink" title="1.1 五块运行时数据区"></a>1.1 五块运行时数据区</h3><p>虚拟机规范把运行时数据区分成五块——堆、方法区、虚拟机栈、本地方法栈、程序计数器。前两块所有线程共享，后三块每个线程一份。</p>
+<ul>
+<li>堆：JVM 启动时创建，线程共享，存放对象实例和数组，也是垃圾回收的主要场所。</li>
+<li>方法区：线程共享的逻辑区域，存类元数据、运行时常量池（类加载后由 Class 文件常量池构建的表，存符号引用、数字常量、字符串字面量等运行时常量，3.4 展开）。JDK 8 的 HotSpot 用元空间实现它，位置在本地内存。</li>
+<li>虚拟机栈：线程私有，方法调用时栈帧入栈、返回时出栈。栈帧是方法调用的内存块，第 6 章展开。</li>
+<li>本地方法栈：线程私有，为 native 方法服务。</li>
+<li>程序计数器：线程私有，记录当前线程执行到哪条字节码指令。</li>
+</ul>
+<p>字符串常量池不是独立的运行时数据区。对 JDK 7 及之后的 HotSpot，池化的 String 对象位于 Java 堆中，维护池化关系的 StringTable 哈希表结构位于本地内存，2.2 展开。</p>
+<p>直接内存不在这五块里。它不是规范定义的运行时数据区，但 NIO 会用它，第 7 章单独讲。可以把它理解成一块由 Java 对象申请的堆外内存。</p>
+<p><img src="/img/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/jvm-memory-overview.png" alt="JVM 运行时数据区与直接内存的位置关系"></p>
+<table>
+<thead>
+<tr>
+<th>区域</th>
+<th>共享性</th>
+<th>生命周期</th>
+<th>主要存放</th>
+<th>典型错误</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>堆</td>
+<td>线程共享</td>
+<td>随 JVM 进程</td>
+<td>对象实例、数组、字符串常量池</td>
+<td><code>OutOfMemoryError: Java heap space</code></td>
+</tr>
+<tr>
+<td>方法区 &#x2F; 元空间</td>
+<td>线程共享</td>
+<td>随 JVM 进程</td>
+<td>类元数据、运行时常量池</td>
+<td><code>OutOfMemoryError: Metaspace</code></td>
+</tr>
+<tr>
+<td>虚拟机栈</td>
+<td>线程私有</td>
+<td>随线程</td>
+<td>栈帧</td>
+<td><code>StackOverflowError</code></td>
+</tr>
+<tr>
+<td>本地方法栈</td>
+<td>线程私有</td>
+<td>随线程</td>
+<td>native 方法的调用状态</td>
+<td><code>StackOverflowError</code></td>
+</tr>
+<tr>
+<td>程序计数器</td>
+<td>线程私有</td>
+<td>随线程</td>
+<td>当前字节码指令地址</td>
+<td>规范未定义</td>
+</tr>
+<tr>
+<td>直接内存</td>
+<td>进程内共享</td>
+<td>随申请与释放</td>
+<td>NIO 缓冲区</td>
+<td><code>OutOfMemoryError: Direct buffer memory</code></td>
+</tr>
+</tbody></table>
+<h3 id="1-2-理解运行时数据区的三个维度：共享性、生命周期与故障定位"><a href="#1-2-理解运行时数据区的三个维度：共享性、生命周期与故障定位" class="headerlink" title="1.2 理解运行时数据区的三个维度：共享性、生命周期与故障定位"></a>1.2 理解运行时数据区的三个维度：共享性、生命周期与故障定位</h3><p><strong>共享性</strong>回答的是「这块区域里的数据能不能被多个线程访问」。</p>
+<p>堆和方法区属于共享区。同一时刻，堆里可以躺着大量不同的对象，它们都放在同一个堆里；类元数据也可能有多份，因为类的身份由「类名 + 定义它的 ClassLoader」共同决定，不同 ClassLoader 加载同名类会得到不同的类。</p>
+<p>程序计数器和虚拟机栈必须私有，是因为它们记录的是单个线程的执行状态：执行到哪一行、调用链上压了哪些方法。假设 PC 共享，两个线程同时执行不同方法，一个值没法同时表示两个位置；假设栈共享，线程 A 的方法调用会压到线程 B 的调用链上。</p>
+<p>「共享区域」不等于「每次读写都要加锁」。多个线程能访问同一块内存，和它们是否同时修改同一份可变数据，是两回事；是否需要同步取决于后者。第 1 章只需要记住区域归属，并发控制是并发系列的主题。</p>
+<p><strong>生命周期</strong>决定了哪些区域跟着谁创建和销毁。堆与方法区跟着 JVM 进程走；PC、虚拟机栈、本地方法栈跟着线程走；堆里的对象还按存活时间再分新生代和老年代。</p>
+<p><strong>故障定位</strong>是分区的结果而不是划分的原因：按区域管内存之后，报错才能定位到块。堆满报 <code>Java heap space</code>，元空间满报 <code>Metaspace</code>，栈太深报 <code>StackOverflowError</code>，线程创建不出来报 <code>unable to create new native thread</code>，直接内存超限报 <code>Direct buffer memory</code>。每块区域对应一类数据，也对应一类故障。</p>
+<p>虚拟机规范定义的是抽象边界：有哪几块逻辑区域、每块存什么。HotSpot 是具体实现，物理落在哪里、怎么实现由它决定——比如把虚拟机栈和本地方法栈合并实现，方法区在 JDK 7 及以前放在堆里、JDK 8 起放到本地内存。</p>
+<h3 id="1-3-线程视角：共享一份，私有各一份"><a href="#1-3-线程视角：共享一份，私有各一份" class="headerlink" title="1.3 线程视角：共享一份，私有各一份"></a>1.3 线程视角：共享一份，私有各一份</h3><p>用三个线程跑刚才的 <code>Demo</code>：三个线程各自有一份 PC 和虚拟机栈，堆和元空间只有一份。线程切换时，操作系统保存和恢复的是 CPU 寄存器、指令指针这类执行上下文；每个线程的虚拟机栈本来就独占一块存储，不需要整体搬动，共享区里的对象也不随切换改变。</p>
+<p><img src="/img/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/thread-memory-view.png" alt="三个线程各自一份私有区，共享同一个堆和元空间"></p>
+<p>堆和元空间之所以共享，是因为对象和类信息要被所有线程访问，而且全进程只需要一份。类元数据如果每个线程存一份，同一份字节码会被重复加载，方法区会迅速膨胀；对象如果每个线程一份，线程之间就没法通过引用传递数据。</p>
+<h3 id="1-4-直接内存在哪"><a href="#1-4-直接内存在哪" class="headerlink" title="1.4 直接内存在哪"></a>1.4 直接内存在哪</h3><p>直接内存是规范之外的本地内存。它和 JVM 内存的关系可以概括为：由 JVM 里的 Java 对象申请，但不归堆管理。<code>DirectByteBuffer</code> 对象本身在堆里，它持有的地址指向堆外；上限由 <code>-XX:MaxDirectMemorySize</code> 控制，未设置时默认等于 <code>-Xmx</code>。</p>
+<p>元空间、线程栈、Code Cache、直接内存都从本地内存里出。算一台机器的 JVM 内存时，只看 <code>-Xmx</code> 会低估实际占用，这一点在第 7 章展开。</p>
+<p><strong>本章边界</strong>：只给分区和职责，不讲对象怎么在堆里排布，也不讲 GC（Garbage Collection，垃圾回收）怎么判断对象死活。下一章先回答：对象为什么都住在堆里，堆为什么还要再分代。</p>
+<hr>
+<h2 id="二、堆：对象唯一的家，也是-GC-的主战场"><a href="#二、堆：对象唯一的家，也是-GC-的主战场" class="headerlink" title="二、堆：对象唯一的家，也是 GC 的主战场"></a>二、堆：对象唯一的家，也是 GC 的主战场</h2><p>第 1 章把堆标成「线程共享、存对象」，但只给了名字。这一章回答三件事：堆里放什么、为什么还要分代、对象怎么放进去。</p>
+<p>堆是 JVM 启动时创建、所有线程共享的运行时数据区，通常是 JVM 管理的最大一块，对象实例和数组在这里分配。HotSpot 把堆分成新生代和老年代，新对象默认在新生代的 Eden 区分配，绝大多数对象活不过第一次 Minor GC（只回收新生代的 GC）。</p>
+<h3 id="2-1-堆里放什么"><a href="#2-1-堆里放什么" class="headerlink" title="2.1 堆里放什么"></a>2.1 堆里放什么</h3><p>规范要求所有对象都在堆上分配，实际是「几乎全部」。JIT（Just-In-Time 编译器，把热点字节码编译成本地机器码）编译代码时会做逃逸分析：看一个对象创建出来之后，会不会被这个方法之外的地方用到——比如作为返回值返回出去、放进静态集合、赋值给别的线程能访问的字段。如果不会，也就是只在这个方法内部用，JIT 就可能把它拆成几个普通局部变量（这叫标量替换），连对象都不创建，堆上自然也没有这次分配。HotSpot 很少把对象真的挪到栈上，更常见的结果是这次分配直接消失。</p>
+<p>逃逸分析是 JIT 优化，不是规范要求；关闭 JIT 或对象逃逸时，仍然在堆上分配。本文不展开。</p>
+<p>堆是垃圾回收的主要场所，所以也叫 GC 堆。堆的初始大小和最大大小由 <code>-Xms</code> 和 <code>-Xmx</code> 控制，生产上通常设成相等，避免运行期反复扩缩。</p>
+<p>对象在堆里不是随意摆放的。HotSpot 把堆分成新生代和老年代，新生代再分 Eden 和两块 Survivor，具体怎么配合在 2.3 展开。先看整体结构：</p>
+<p><img src="/img/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/heap-layout.png" alt="堆的整体结构：新生代（Eden + 两个 Survivor）与老年代"></p>
+<p>这张图给出堆的分区骨架；2.2 讲字符串常量池落在哪里，2.3 解释各分区怎么配合。</p>
+<h3 id="2-2-字符串常量池的位置"><a href="#2-2-字符串常量池的位置" class="headerlink" title="2.2 字符串常量池的位置"></a>2.2 字符串常量池的位置</h3><p>JDK 7 起，池化的字符串对象从永久代搬到了堆；JDK 8 移除永久代后，它们仍然在堆里。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">String</span> <span class="variable">a</span> <span class="operator">=</span> <span class="string">&quot;ab&quot;</span>;</span><br><span class="line"><span class="type">String</span> <span class="variable">b</span> <span class="operator">=</span> <span class="string">&quot;ab&quot;</span>;</span><br><span class="line"><span class="type">String</span> <span class="variable">c</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">String</span>(<span class="string">&quot;ab&quot;</span>);</span><br><span class="line">System.out.println(a == b);            <span class="comment">// true</span></span><br><span class="line">System.out.println(a == c);            <span class="comment">// false</span></span><br><span class="line">System.out.println(a == c.intern());   <span class="comment">// true</span></span><br></pre></td></tr></table></figure>
+
+<p><code>a</code> 和 <code>b</code> 指向字符串常量池里的同一个 <code>&quot;ab&quot;</code>，<code>new String(&quot;ab&quot;)</code> 在堆里另建一个对象。<code>intern()</code> 的行为分两种情况：池里已经有内容相同的字符串，就直接返回池中已有的引用；池里没有，才把这个字符串登记进池再返回引用。本例里 <code>&quot;ab&quot;</code> 已经在池中，所以 <code>c.intern()</code> 返回的是池中的引用，<code>a == c.intern()</code> 为 true，但 <code>c</code> 这个对象本身并没有被登记进池。字符串常量池的作用是复用相同字面量，只存一份，节省内存。</p>
+<p>严格说这里要区分两层：StringTable 是 JVM 内部维护的一张哈希表结构，位于本地内存，负责记录字符串到池化对象的映射；被池化的 String 实例本身，从 JDK 7 起放在普通 Java 堆里。平时说「字符串常量池在堆里」，指的是这些池化的 String 对象在堆里，不是说 StringTable 这张表在堆里。</p>
+<p>池化的 String 实例从 JDK 7 起放在普通 Java 堆里，原因是永久代空间有限、回收频率低，而字符串常量占比高；放到堆里可以按照堆中对象的回收规则参与 GC。</p>
+<p><img src="/img/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/string-pool-in-heap.png" alt="字符串常量池在 JDK 7 之后位于堆内"></p>
+<table>
+<thead>
+<tr>
+<th>版本</th>
+<th>池化 String 实例位置</th>
+<th>StringTable 结构位置</th>
+<th>静态变量位置</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>JDK 6</td>
+<td>永久代</td>
+<td>永久代</td>
+<td>永久代</td>
+</tr>
+<tr>
+<td>JDK 7</td>
+<td>堆</td>
+<td>本地内存</td>
+<td>堆中的 Class 对象</td>
+</tr>
+<tr>
+<td>JDK 8</td>
+<td>堆</td>
+<td>本地内存</td>
+<td>堆中的 Class 对象</td>
+</tr>
+</tbody></table>
+<h3 id="2-3-新生代与老年代"><a href="#2-3-新生代与老年代" class="headerlink" title="2.3 新生代与老年代"></a>2.3 新生代与老年代</h3><p><strong>分代的原因</strong>是两个经验规律。弱分代假说认为绝大多数对象朝生夕死；强分代假说认为熬过越多次 GC 的对象越难死。两类对象的存活概率不同，可以针对不同区域采用不同的回收策略：分开之后，新生代频繁回收，老年代偶尔回收。老年代引用新生代对象的问题由记忆集、卡表等机制辅助追踪，Young GC 不必每次扫描整个老年代（具体实现留到 GC 篇）。在传统分代收集器中，只回收新生代的垃圾回收通常称为 Minor GC 或 Young GC；Full GC 通常涉及整个堆的回收，具体回收范围以及是否进行类卸载，取决于 JVM 实现和收集器。</p>
+<p>回看 2.1 末尾那张堆结构图，HotSpot 的分法具体是：</p>
+<ul>
+<li>新生代：Eden 加两块 Survivor，默认比例 8:1:1，由 <code>-XX:SurvivorRatio=8</code> 控制。</li>
+<li>老年代：存放熬过多次 GC 的对象。</li>
+<li>新生代与老年代默认比例 1:2，由 <code>-XX:NewRatio=2</code> 控制。</li>
+</ul>
+<p><strong>两个 Survivor 的作用</strong>是给复制算法留一块空的 To 区。一次 Minor GC 把 Eden 和 From Survivor 里的存活对象复制到 To Survivor，然后清空 Eden 和 From，两块 Survivor 角色互换。始终留一块空的，复制时才有连续空间，不会产生碎片；如果目标 Survivor 装不下存活对象，装不下的部分会提前晋升老年代（空间分配担保，流程留到 GC 篇）。</p>
+<p><strong>版本差异</strong>：在典型的 Server 配置下，JDK 8 默认收集器是 Parallel Scavenge 加 Parallel Old，堆是连续的；JDK 9 起默认 G1，堆被切成大小相等的 Region，新生代和老年代变成 Region 的逻辑集合，在物理上不连续。本文的图按 JDK 8 的连续分代画，结论对 G1 的逻辑分代仍然成立。</p>
+<table>
+<thead>
+<tr>
+<th>区域</th>
+<th>典型比例</th>
+<th>控制参数</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Eden</td>
+<td>新生代的 80%</td>
+<td><code>-XX:SurvivorRatio=8</code></td>
+<td>新对象默认分配区</td>
+</tr>
+<tr>
+<td>Survivor0 &#x2F; Survivor1</td>
+<td>各占新生代的 10%</td>
+<td>同上</td>
+<td>存放 Minor GC 后的存活对象</td>
+</tr>
+<tr>
+<td>老年代</td>
+<td>堆的 2&#x2F;3</td>
+<td><code>-XX:NewRatio=2</code></td>
+<td>存放长期存活对象</td>
+</tr>
+</tbody></table>
+<p>表中的 8:1:1 和 1:2 是传统分代模型下的典型配置，不是运行期绝对不变的比例：Parallel GC 的自适应策略等机制会动态调整各区域的容量。</p>
+<h3 id="2-4-对象怎么放进去：TLAB、指针碰撞与空闲列表"><a href="#2-4-对象怎么放进去：TLAB、指针碰撞与空闲列表" class="headerlink" title="2.4 对象怎么放进去：TLAB、指针碰撞与空闲列表"></a>2.4 对象怎么放进去：TLAB、指针碰撞与空闲列表</h3><p><strong>分配方式取决于堆整不整</strong>，而堆整不整由收集器决定：</p>
+<ul>
+<li>指针碰撞：已分配和未分配区域之间有一个分界指针，分配时把指针向空闲方向移动对象大小。堆规整时使用，比如 Serial、ParNew、Parallel 这类会压缩或复制整理的收集器。</li>
+<li>空闲列表：JVM 维护一张空闲块表，分配时找一块足够大的空闲内存，再更新表。堆不规整时使用，比如 CMS 这种标记-清除、不压缩的收集器。</li>
+</ul>
+<p><strong>并发分配怎么保证安全</strong>：堆是所有线程共享的，两个线程同时移动同一个指针，会分到同一块内存。HotSpot 用两条手段解决：</p>
+<ul>
+<li>TLAB（Thread Local Allocation Buffer，线程本地分配缓冲区）：每个线程在 Eden 里预先划一块私有区域，分配时只移动自己那块区域的指针。它是指针碰撞的线程私有版本，不需要任何同步。</li>
+<li>CAS（Compare-And-Swap，比较旧值一致才写入新值的原子指令）：没有 TLAB 可用、或在公共区域分配时，用 CAS 尝试抢占指针位置，失败就重试。空闲列表更新表项时，同样需要 CAS 或锁保证原子性。</li>
+</ul>
+<p>所以「分配方式」和「并发方案」是两层：指针碰撞、空闲列表解决「怎么找一块空内存」；TLAB、CAS 解决「多个线程同时找」的安全问题。</p>
+<p>HotSpot 默认开启 TLAB，绝大多数小对象走「TLAB + 指针碰撞」这条无锁快速路径；TLAB 放不下时退回公共区域，用 CAS 分配。空闲列表主要用于 CMS 这类堆不规整的收集器。</p>
+<p><strong>TLAB 放不下时怎么走</strong>：</p>
+<ul>
+<li>对象放得进当前 TLAB 的剩余空间：移动指针，结束。绝大多数分配走这里。</li>
+<li>放不下，且剩余空间小于浪费阈值：当前 TLAB 退役，剩余空间用填充对象浪费掉，重新申请一块 TLAB。</li>
+<li>放不下，但剩余空间还比较大：不换 TLAB，直接在公共 Eden 用 CAS 分配这个对象，同时按增量放宽浪费阈值，避免连续遇到大对象时每次都走慢路径。</li>
+<li>对象超过 <code>-XX:PretenureSizeThreshold</code>：直接进老年代。该参数只对 Serial、ParNew 等收集器有效。</li>
+</ul>
+<p>如果在公共 Eden 也分配不下，会先触发一次 GC 再重试，仍失败还有别的路径，不是 CAS 一次成功就结束。</p>
+<p><img src="/img/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/tlab-allocation.png" alt="TLAB 分配路径：放得下走快速路径，放不下按剩余空间分流"></p>
+<p>退役 TLAB 的剩余空间不回收复用，是因为 Eden 用指针碰撞分配：剩余空间成了已分配区域中间的一小块碎片，指针碰撞用不上它，单独为这点碎片维护空闲列表又不划算，HotSpot 直接用填充对象把它浪费掉。</p>
+<h3 id="2-5-一个对象的典型生命周期"><a href="#2-5-一个对象的典型生命周期" class="headerlink" title="2.5 一个对象的典型生命周期"></a>2.5 一个对象的典型生命周期</h3><p>先看最常见的一条路径：对象在 Eden 分配，Eden 满触发 Minor GC。Eden 和 From Survivor 里的存活对象被复制到 To Survivor，年龄加 1，From 和 To 互换。每次 Minor GC 年龄加 1，达到 <code>-XX:MaxTenuringThreshold</code> 后晋升老年代（从新生代移到老年代）。年龄字段只有 4 位，最大 15，所以这个参数上限是 15；它的默认值随收集器不同，Parallel 与 CMS 就不一样。</p>
+<p>这是「典型」路径，不是唯一路径。对象还可能因为 Survivor 放不下、或下面的动态年龄判定而提前进入老年代；Full GC 也可能由晋升失败、元空间压力、显式 <code>System.gc()</code> 等触发，不只是「老年代满」一种。</p>
+<p>HotSpot 的动态年龄判定看的是累计：从年龄 1 开始，把各年龄对象的大小依次相加，累计到某个年龄时超过 Survivor 空间的目标占用比例（由 <code>-XX:TargetSurvivorRatio</code> 等策略决定），就把这个年龄作为阈值，年龄大于等于它的对象直接晋升老年代。举例：Survivor 目标占用 50MB，年龄 1 累计 20MB、年龄 2 累计 45MB、年龄 3 累计 60MB——虽然没有任何单个年龄超过 50MB，但累计到年龄 3 超了，阈值就取 3。</p>
+<p><img src="/img/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/object-promotion.png" alt="对象在 Eden、Survivor 与老年代之间的移动"></p>
+<p><strong>可达性分析</strong>是用来判断对象还能不能回收的：GC 真正发生时，JVM 从 GC Roots 出发遍历引用链，能走到的对象算存活，走不到的才可回收。GC Roots 包括栈帧局部变量表里实际存活的引用、静态字段引用的对象、运行时常量池等常量结构实际持有的引用、本地代码通过 JNI（Java Native Interface）持有的引用等。具体标记过程和收集器留到后续文章。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> Long <span class="title function_">query</span><span class="params">(Long id)</span> &#123;</span><br><span class="line">    <span class="type">OrderDTO</span> <span class="variable">dto</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">OrderDTO</span>(id, <span class="number">99</span>);</span><br><span class="line">    <span class="keyword">return</span> dto.getId();</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>方法返回后，栈帧销毁，局部变量表里的 <code>dto</code> 引用消失。如果没有其他引用指向这个 <code>OrderDTO</code> 对象，它就变成不可达，会在之后的某次 GC 中被回收——还在 Eden 就跟着 Minor GC 清掉，已经进了老年代则要等回收老年代的 GC。这里要分清两点：局部变量消失不等于对象一定没有别的引用，它可能还被其他对象持有；反过来，对象也可能在方法还没结束时就不再被引用。如果这个对象被放进静态 Map，引用链从 GC Roots 可达，它会一直活着；即便之后从 Map 移除，也要等下一次合适的 GC 才回收，不是移除就立刻消失。</p>
+<p><img src="/img/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/object-lifecycle.png" alt="方法返回后对象失去引用，满足不可达条件后在相应的 GC 中回收"></p>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>Eden</th>
+<th>Survivor0</th>
+<th>Survivor1</th>
+<th>老年代</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>初始</td>
+<td>对象 A、B</td>
+<td>空</td>
+<td>空</td>
+<td>空</td>
+<td>新对象在 Eden</td>
+</tr>
+<tr>
+<td>第 1 次 Minor GC</td>
+<td>清空</td>
+<td>A 存活</td>
+<td>空</td>
+<td>空</td>
+<td>A 年龄 1，复制到 S0</td>
+</tr>
+<tr>
+<td>第 2 次 Minor GC</td>
+<td>清空</td>
+<td>空</td>
+<td>A 存活</td>
+<td>空</td>
+<td>A 年龄 2，复制到 S1</td>
+</tr>
+<tr>
+<td>达到阈值</td>
+<td>清空</td>
+<td>空</td>
+<td>空</td>
+<td>A</td>
+<td>A 晋升老年代</td>
+</tr>
+</tbody></table>
+<h3 id="2-6-堆的典型错误：Java-heap-space"><a href="#2-6-堆的典型错误：Java-heap-space" class="headerlink" title="2.6 堆的典型错误：Java heap space"></a>2.6 堆的典型错误：Java heap space</h3><p>堆满时抛 <code>java.lang.OutOfMemoryError: Java heap space</code>。原因分两类：对象泄漏，对象已经没用但还被引用着；容量不足，存活对象确实超过了堆的上限。</p>
+<p>排查时先拿到堆快照：启动参数加 <code>-XX:+HeapDumpOnOutOfMemoryError</code>，或者用 <code>jmap -dump:format=b,file=heap.hprof &lt;pid&gt;</code>、<code>jcmd &lt;pid&gt; GC.heap_dump heap.hprof</code>。然后用 MAT 看支配树，确认是哪个对象占住了内存。参数层面先看 <code>-Xms</code> 和 <code>-Xmx</code>，再判断是加内存还是修泄漏。具体分析步骤留到后续文章。</p>
+<p>本节只交代「哪块区域、什么错、往哪查」。堆讲完，下一个问题是：堆里只有对象，类的结构信息放在哪？</p>
+<hr>
+<h2 id="三、方法区与元空间：类的户口本"><a href="#三、方法区与元空间：类的户口本" class="headerlink" title="三、方法区与元空间：类的户口本"></a>三、方法区与元空间：类的户口本</h2><p>方法区是规范里的逻辑区域，存类元数据、运行时常量池；HotSpot 在 JDK 8 用元空间实现它，位置从堆内的永久代换到了本地内存。</p>
+<h3 id="3-1-方法区的定义与职责"><a href="#3-1-方法区的定义与职责" class="headerlink" title="3.1 方法区的定义与职责"></a>3.1 方法区的定义与职责</h3><p>方法区是虚拟机规范定义的抽象区域，所有线程共享，存每个类的结构信息。它主要存三类东西，后面各节分别展开：</p>
+<ol>
+<li>类元数据：全类名、父类、接口列表、字段和方法表、访问标志、方法字节码（3.3 展开）。</li>
+<li>运行时常量池：Class 文件常量池的运行时版本，每个类一份（3.4 展开）。</li>
+<li>静态变量：规范把它们归在类数据里（3.6 展开）。</li>
+</ol>
+<p>方法区和它的具体实现之间的关系，像接口与实现类。规范只要求「有这块逻辑区域」，不要求它落在堆里，也不要求它叫永久代。</p>
+<p><img src="/img/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/metaspace-structure.png" alt="方法区内部：类元数据、运行时常量池，以及堆里的 Class 对象"></p>
+<p>图左侧是方法区里的两类核心数据，右侧是堆里的 Class 对象。静态变量虽然归在类数据里，HotSpot 实际把它放在 Class 对象上；两者的指向关系在 3.3 展开。</p>
+<h3 id="3-2-永久代到元空间的演变"><a href="#3-2-永久代到元空间的演变" class="headerlink" title="3.2 永久代到元空间的演变"></a>3.2 永久代到元空间的演变</h3><p>永久代和元空间是方法区的两种实现：</p>
+<ul>
+<li>永久代：HotSpot 在 JDK 7 及以前的实现，位于堆内，受 <code>-XX:MaxPermSize</code> 限制。</li>
+<li>元空间：HotSpot 从 JDK 8 起的实现，位于本地内存，受 <code>-XX:MaxMetaspaceSize</code> 限制。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>版本</th>
+<th>方法区实现</th>
+<th>位置</th>
+<th>上限参数</th>
+<th>OOM 信息</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>JDK 6</td>
+<td>永久代</td>
+<td>堆内</td>
+<td><code>-XX:MaxPermSize</code></td>
+<td><code>PermGen space</code></td>
+</tr>
+<tr>
+<td>JDK 7</td>
+<td>永久代</td>
+<td>堆内</td>
+<td><code>-XX:MaxPermSize</code></td>
+<td><code>PermGen space</code></td>
+</tr>
+<tr>
+<td>JDK 8 及以后</td>
+<td>元空间</td>
+<td>本地内存</td>
+<td><code>-XX:MaxMetaspaceSize</code></td>
+<td><code>Metaspace</code></td>
+</tr>
+</tbody></table>
+<p>搬迁的原因有四条：</p>
+<ul>
+<li>永久代可以在 <code>-XX:PermSize</code> 到 <code>-XX:MaxPermSize</code> 之间扩展，但上限很难预估。类数量会随框架、动态代理、脚本引擎增长，估小了就 <code>PermGen space</code>。</li>
+<li>类元数据的生命周期和堆对象不同。类结构长期存在，和朝生夕死的对象混在一起，回收策略难协调。</li>
+<li>HotSpot 与 JRockit 合并，需要一套统一的元数据管理方式。</li>
+<li>本地内存可以按需扩展，默认不设上限，受物理内存、虚拟地址空间以及进程 &#x2F; 容器限制的约束。</li>
+</ul>
+<p><img src="/img/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/metaspace-history.png" alt="永久代到元空间的迁移：字符串常量池、静态变量、类元数据各在哪一步搬家"></p>
+<h3 id="3-3-类元数据与-Class-对象"><a href="#3-3-类元数据与-Class-对象" class="headerlink" title="3.3 类元数据与 Class 对象"></a>3.3 类元数据与 Class 对象</h3><p>类元数据记录一个类的完整结构：全类名、父类、接口列表、字段和方法表、访问标志、方法字节码。JVM 内部用 C++ 的 Klass 结构表示，不是 Java 对象。</p>
+<p>JVM 执行字节码有两种方式：一开始逐条解释执行，速度慢；某段代码被反复调用、成为热点之后，JIT（Just-In-Time 编译器）把它整体编译成本地机器码，之后直接执行机器码，不再逐条解释。编译结果放在本地内存的 Code Cache 里，不在方法区——它已经不是类结构数据，而是可直接执行的机器指令，HotSpot 单独管理它，方便清理和统计。</p>
+<p>每个类被加载后，JVM 会在堆里为它创建一个 Class 对象。它是这个类在 Java 层的代表：反射拿到的就是它——<code>Order.class.getDeclaredFields()</code> 能列出字段、<code>getMethod()</code> 能拿到方法，靠的都是这个对象；静态变量也挂在它上面。类元数据则是元空间里 JVM 自己用的 C++ 结构，Java 代码拿不到，执行字节码时由 JVM 查询。对象头的类型指针指向类元数据，不指向 Class 对象。</p>
+<h3 id="3-4-Class-文件常量池与运行时常量池"><a href="#3-4-Class-文件常量池与运行时常量池" class="headerlink" title="3.4 Class 文件常量池与运行时常量池"></a>3.4 Class 文件常量池与运行时常量池</h3><p>类结构记录的是「骨架」，方法实际执行时还要引用大量常量——类名、方法名、字面量。这些内容存在常量池里。</p>
+<p>先看它们是怎么产生的。<code>OrderService.java</code> 这样的源文件经过 <code>javac</code> 编译后，得到 <code>OrderService.class</code> 文件。class 文件里是字节码和常量池，还没有被加载进 JVM，也就没有真实的内存地址。</p>
+<p>编译的时候，编译器不知道这个方法、这个字段将来会放在内存的哪个位置，所以不能把地址写死。它能记下的只有「哪个类的哪个方法、参数和返回值是什么」，这种描述性的引用叫符号引用。比如源码里的 <code>mapper.selectById(id)</code>，编译后是一条 <code>invokeinterface #13</code> 指令；<code>#13</code> 指向常量池里的一条 <code>InterfaceMethodref</code>，内容是 <code>com/example/OrderMapper.selectById:(Ljava/lang/Long;)Lcom/example/Order;</code>——它只说明了要调哪个接口的哪个方法，没有地址。</p>
+<p>类加载后，class 文件里的常量池变成方法区里的运行时常量池。第一次执行到 <code>#13</code> 时，JVM 按符号引用找到 <code>OrderMapper</code> 的 <code>selectById</code>，把符号引用解析成直接引用——指向方法入口、方法表索引或字段偏移，具体形式由实现决定。解析可以发生在类链接阶段，也可以延迟到第一次使用，规范允许两种时机。解析完成后 JVM 保存结果，后续调用直接使用。</p>
+<p>类加载的过程大致分五步：</p>
+<ol>
+<li>加载：读取 class 文件，把类结构写进元空间，同时在堆里创建对应的 Class 对象。</li>
+<li>验证：检查字节码格式和语义是否合法。</li>
+<li>准备：给静态变量分配内存，先置默认值（0、null）。</li>
+<li>解析：把常量池里的符号引用换成直接引用，可提前可延迟。</li>
+<li>初始化：执行类初始化方法 <code>&lt;clinit&gt;</code>，给静态变量赋代码里写的值。</li>
+</ol>
+<p>这里有两个名词要解释清楚：</p>
+<ul>
+<li><code>&lt;clinit&gt;</code> 不是我们写的方法，是编译器生成的。它把静态变量的赋值语句和 <code>static &#123;&#125;</code> 代码块收集到一起，类第一次被使用时执行一次。</li>
+<li><code>ConstantValue</code> 是字段属性。<code>static final int TIMEOUT = 30</code> 这种编译期就能确定的值，javac 会把 30 写进字段的 <code>ConstantValue</code> 属性；类初始化时先把这些字段按属性赋好值，再执行 <code>&lt;clinit&gt;</code>。普通的 <code>static int count = 10</code> 没有这个属性，10 的赋值就落在 <code>&lt;clinit&gt;</code> 里。HotSpot 可能在准备阶段就完成常量字段的赋值，这是实现细节，规范只要求初始化时值正确。</li>
+</ul>
+<p><img src="/img/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/class-loading-flow.png" alt="类加载五步：加载、验证、准备、解析、初始化"></p>
+<p>先看一段 Java 源码，只保留和这个例子相关的部分：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">OrderService</span> &#123;</span><br><span class="line">    <span class="keyword">private</span> OrderMapper mapper;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">public</span> Order <span class="title function_">findById</span><span class="params">(Long id)</span> &#123;</span><br><span class="line">        <span class="keyword">return</span> mapper.selectById(id);</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>把这段源码编译成 <code>OrderService.class</code> 后，用 <code>javap -v</code> 反编译，能看到下面这些常量池条目。它们是编译器写进 class 文件的，还没有运行时地址：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line">Constant pool:</span><br><span class="line">   #1 = Methodref          #2.#3          // java/lang/Object.&quot;&lt;init&gt;&quot;:()V</span><br><span class="line">   #2 = Class              #4             // java/lang/Object</span><br><span class="line">   #3 = NameAndType        #5:#6          // &quot;&lt;init&gt;&quot;:()V</span><br><span class="line">   #7 = Fieldref           #8.#9          // com/example/OrderService.mapper:Lcom/example/OrderMapper;</span><br><span class="line">   #8 = Class              #10            // com/example/OrderService</span><br><span class="line">   #9 = NameAndType        #11:#12        // mapper:Lcom/example/OrderMapper;</span><br><span class="line">  #10 = Utf8               com/example/OrderService</span><br><span class="line">  #11 = Utf8               mapper</span><br><span class="line">  #12 = Utf8               Lcom/example/OrderMapper;</span><br><span class="line">  #13 = InterfaceMethodref #14.#15        // com/example/OrderMapper.selectById:(Ljava/lang/Long;)Lcom/example/Order;</span><br><span class="line">   // #14、#15 分别是 OrderMapper 的 Class 条目和 selectById 的 NameAndType，后续条目省略</span><br></pre></td></tr></table></figure>
+
+<p>同一个类的 <code>findById</code>，源码只有一行 <code>return mapper.selectById(id);</code>，编译后变成下面几条指令：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">0: aload_0</span><br><span class="line">1: getfield        #7   // Field mapper:Lcom/example/OrderMapper;</span><br><span class="line">4: aload_1</span><br><span class="line">5: invokeinterface #13, 2  // InterfaceMethod com/example/OrderMapper.selectById:(Ljava/lang/Long;)Lcom/example/Order;</span><br><span class="line">10: areturn</span><br></pre></td></tr></table></figure>
+
+<p>逐条看：<code>aload_0</code> 把第 0 个局部变量（实例方法里的 <code>this</code>）压入操作数栈；<code>getfield #7</code> 弹出 <code>this</code>，取出它的 <code>mapper</code> 字段再压栈；<code>aload_1</code> 把参数 <code>id</code> 压栈；<code>invokeinterface #13, 2</code> 用栈顶的 <code>mapper</code> 和 <code>id</code> 调用接口方法，<code>2</code> 表示参数占用的槽位数；<code>areturn</code> 把返回值交回调用方。一行 Java 代码，在字节码层面拆成了五条指令。</p>
+<p><code>OrderMapper</code> 是接口，所以编译出来的是 <code>invokeinterface</code> 配 <code>InterfaceMethodref</code>，不是 <code>invokevirtual</code> 配 <code>Methodref</code>；<code>invokeinterface</code> 比 <code>invokevirtual</code> 多一个计数字节，指令占 5 字节，后面的偏移也跟着变了。</p>
+<p><code>#7</code> 和 <code>#13</code> 都是符号引用：前者记的是「<code>OrderService</code> 里叫 <code>mapper</code> 的字段，类型是 <code>OrderMapper</code>」，后者记的是「<code>OrderMapper</code> 里叫 <code>selectById</code> 的方法」。第一次执行 <code>getfield #7</code> 时，JVM 把它解析成字段在对象里的偏移。对 <code>invokeinterface #13</code>，解析确定的是 <code>OrderMapper</code> 这个接口里 <code>selectById</code> 的方法信息；至于运行时到底执行哪个实现，由动态分派决定，第六章展开。如果 <code>OrderMapper</code> 还没加载，解析会先触发类加载。</p>
+<h3 id="3-5-运行时常量池与字符串常量池的区别"><a href="#3-5-运行时常量池与字符串常量池的区别" class="headerlink" title="3.5 运行时常量池与字符串常量池的区别"></a>3.5 运行时常量池与字符串常量池的区别</h3><p>这里回答一个容易混淆的问题：运行时常量池和字符串常量池不是同一张表。前者每个类一份，存符号引用和字面量，JDK 8 起在元空间；后者是全局的 StringTable，存字符串字面量，JDK 7 起在堆。</p>
+<table>
+<thead>
+<tr>
+<th>对比项</th>
+<th>运行时常量池</th>
+<th>字符串常量池</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>归属</td>
+<td>每个类一份</td>
+<td>全 JVM 一份</td>
+</tr>
+<tr>
+<td>内容</td>
+<td>符号引用、数字常量、字符串字面量等运行时常量</td>
+<td>字符串字面量</td>
+</tr>
+<tr>
+<td>位置</td>
+<td>JDK 8 起在元空间</td>
+<td>池化 String 实例 JDK 7 起在堆，StringTable 结构在本地内存</td>
+</tr>
+<tr>
+<td>作用</td>
+<td>解析类、方法、字段的引用</td>
+<td>复用相同字符串</td>
+</tr>
+</tbody></table>
+<h3 id="3-6-静态变量、编译期常量与常量折叠"><a href="#3-6-静态变量、编译期常量与常量折叠" class="headerlink" title="3.6 静态变量、编译期常量与常量折叠"></a>3.6 静态变量、编译期常量与常量折叠</h3><p><code>static</code> 变量从 JDK 7 起跟着 Class 对象放在堆里，全类共享一份，值可以变。单例模式里的 <code>static INSTANCE</code> 就是这一类。</p>
+<p>编译期常量的条件有三个：被 <code>final</code> 修饰、类型是基本类型或 <code>String</code>、并且用常量表达式初始化。注意是「常量表达式」，不一定是字面量——<code>10 * 20</code>、<code>&quot;hello&quot; + &quot;world&quot;</code> 也是常量表达式；也只要求 <code>final</code>，不要求一定 <code>static</code>。</p>
+<p>看一组对比例子：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">Config</span> &#123;</span><br><span class="line">    <span class="keyword">static</span> <span class="type">int</span> <span class="variable">count</span> <span class="operator">=</span> <span class="number">10</span>;                          <span class="comment">// 非 final，不是编译期常量</span></span><br><span class="line">    <span class="keyword">static</span> <span class="keyword">final</span> <span class="type">int</span> <span class="variable">SIZE</span> <span class="operator">=</span> <span class="number">10</span> * <span class="number">20</span>;                <span class="comment">// 常量表达式，是编译期常量</span></span><br><span class="line">    <span class="keyword">static</span> <span class="keyword">final</span> <span class="type">String</span> <span class="variable">NAME</span> <span class="operator">=</span> <span class="string">&quot;hello&quot;</span> + <span class="string">&quot;world&quot;</span>;   <span class="comment">// 常量表达式，是编译期常量</span></span><br><span class="line">    <span class="keyword">static</span> <span class="keyword">final</span> <span class="type">Integer</span> <span class="variable">LIMIT</span> <span class="operator">=</span> <span class="number">100</span>;               <span class="comment">// Integer 非基本类型，不是</span></span><br><span class="line">    <span class="keyword">static</span> <span class="keyword">final</span> <span class="type">int</span> <span class="variable">PORT</span> <span class="operator">=</span> getPort();              <span class="comment">// 方法调用，不是常量表达式</span></span><br><span class="line">    <span class="keyword">static</span> <span class="keyword">final</span> <span class="type">Object</span> <span class="variable">INSTANCE</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">Object</span>();    <span class="comment">// 非基本类型/String，不是</span></span><br><span class="line"></span><br><span class="line">    <span class="keyword">static</span> <span class="type">int</span> <span class="title function_">getPort</span><span class="params">()</span> &#123; <span class="keyword">return</span> <span class="number">8080</span>; &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>这些字段在 JDK 8 HotSpot 中的存放位置：</p>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>编译期常量</th>
+<th>存放位置</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>count</code></td>
+<td>否</td>
+<td>Class 对象中的静态字段</td>
+</tr>
+<tr>
+<td><code>SIZE</code></td>
+<td>是</td>
+<td>Class 对象中的静态字段；<code>ConstantValue</code> 是 Class 文件里 field_info 的属性，不是 Class 对象的组成字段</td>
+</tr>
+<tr>
+<td><code>NAME</code></td>
+<td>是</td>
+<td>Class 对象中存引用，String 实例在堆</td>
+</tr>
+<tr>
+<td><code>LIMIT</code></td>
+<td>否</td>
+<td>Class 对象中存引用，Integer 对象在堆</td>
+</tr>
+<tr>
+<td><code>PORT</code></td>
+<td>否</td>
+<td>Class 对象中的静态字段</td>
+</tr>
+<tr>
+<td><code>INSTANCE</code></td>
+<td>否</td>
+<td>Class 对象中存引用，Object 实例在堆</td>
+</tr>
+</tbody></table>
+<p>这里的关键是：<strong>同一个值可以存在于三个不同层次的数据结构里，它们承担的职责不同。</strong> 以 <code>static final int TIMEOUT = 30</code> 为例：</p>
+<ul>
+<li><code>ConstantValue</code>：Class 文件中 field_info 的一个属性，记录编译期常量值，属于文件里的静态描述；</li>
+<li>静态字段的实际值：JDK 8 HotSpot 中位于堆里的 Class 对象静态字段区域，初始化时由 <code>ConstantValue</code> 赋入；</li>
+<li>使用处的内联值：直接写在调用方编译后的字节码里，根本不经过前两者。</li>
+</ul>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">Config</span> &#123;</span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">static</span> <span class="keyword">final</span> <span class="type">int</span> <span class="variable">TIMEOUT</span> <span class="operator">=</span> <span class="number">30</span>;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">Demo</span> &#123;</span><br><span class="line">    <span class="keyword">public</span> <span class="type">int</span> <span class="title function_">timeout</span><span class="params">()</span> &#123;</span><br><span class="line">        <span class="keyword">return</span> Config.TIMEOUT;   <span class="comment">// 编译后指令里直接是 30，不再读字段</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>读取编译期常量不走 getstatic 去读堆里的静态字段，<code>javac</code> 把使用处直接内联成字面量。但即使使用处已经内联，<code>Config</code> 类本身仍然保有这个静态字段和对应的常量信息——内联只影响读取方，不会删掉提供方的字段。</p>
+<p>常量折叠指的是编译期把能算出来的表达式直接算掉：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">demo</span><span class="params">()</span> &#123;</span><br><span class="line">    <span class="type">String</span> <span class="variable">a</span> <span class="operator">=</span> <span class="string">&quot;hello&quot;</span>;</span><br><span class="line">    <span class="type">String</span> <span class="variable">b</span> <span class="operator">=</span> <span class="string">&quot;world&quot;</span>;</span><br><span class="line">    <span class="type">String</span> <span class="variable">c</span> <span class="operator">=</span> <span class="string">&quot;hello&quot;</span> + <span class="string">&quot;world&quot;</span>;   <span class="comment">// 编译期折叠成 &quot;helloworld&quot;</span></span><br><span class="line">    <span class="type">String</span> <span class="variable">d</span> <span class="operator">=</span> a + b;                <span class="comment">// 运行期拼接</span></span><br><span class="line"></span><br><span class="line">    System.out.println(c == <span class="string">&quot;helloworld&quot;</span>);   <span class="comment">// true</span></span><br><span class="line">    System.out.println(d == <span class="string">&quot;helloworld&quot;</span>);   <span class="comment">// false</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><code>c</code> 的初始化表达式是编译期常量表达式，折叠后直接指向字符串常量池里的 <code>&quot;helloworld&quot;</code>；<code>d</code> 含变量，JDK 8 用 <code>StringBuilder</code> 在运行期拼出新对象，JDK 9 起改用 <code>invokedynamic</code> 的 <code>makeConcatWithConstants</code>。所以 <code>c == &quot;helloworld&quot;</code> 为 true，<code>d == &quot;helloworld&quot;</code> 为 false。</p>
+<h3 id="3-7-元空间管理、类卸载与内存溢出"><a href="#3-7-元空间管理、类卸载与内存溢出" class="headerlink" title="3.7 元空间管理、类卸载与内存溢出"></a>3.7 元空间管理、类卸载与内存溢出</h3><p>方法区的数据讲完了，回到 3.2 的实现问题：元空间搬到了本地内存，但它仍然可以设上限。<code>-XX:MetaspaceSize</code> 是首次触发 GC 的高水位，不是初始容量；<code>-XX:MaxMetaspaceSize</code> 才是上限，默认不限制。超过上限同样抛 <code>OutOfMemoryError: Metaspace</code>。排查时，JDK 8 用 <code>jstat -gc &lt;pid&gt;</code>、<code>jstat -gcmetacapacity &lt;pid&gt;</code> 看元空间容量与使用情况；<code>jcmd &lt;pid&gt; VM.metaspace</code> 是 JDK 11 才引入的命令，JDK 8 上不可用。</p>
+<p>类卸载要同时满足三个条件，满足后具备卸载资格，实际是否卸载还要等 GC 执行：</p>
+<ol>
+<li>该类的所有实例都已被回收；</li>
+<li>加载该类的 ClassLoader 已被回收；</li>
+<li>该类的 Class 对象没有任何引用。</li>
+</ol>
+<p>三个条件同时满足才具备卸载资格，通常只有自定义 ClassLoader 能满足；Bootstrap ClassLoader 和 Application ClassLoader 加载的类基本不会被卸载。Spring 的 CGLIB 动态代理、Groovy 或 JS 脚本引擎持续生成大量不同代理类、或类加载器泄漏时，元空间会被撑大。</p>
+<p><img src="/img/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/metaspace-native-memory.png" alt="元空间、直接内存与堆共同占用本地内存"></p>
+<p>方法区讲完，类的「图纸」有了位置。下一个问题：图纸对应的实体，在堆里到底长什么样？</p>
+<hr>
+<h2 id="四、一个对象在堆里长什么样"><a href="#四、一个对象在堆里长什么样" class="headerlink" title="四、一个对象在堆里长什么样"></a>四、一个对象在堆里长什么样</h2><p>对象由对象头、实例数据、对齐填充三部分组成。对象头里的 Mark Word 记录哈希、GC 年龄和锁状态，类型指针指向元空间的类元数据；对象大小按 8 字节对齐。</p>
+<h3 id="4-1-对象的三部分"><a href="#4-1-对象的三部分" class="headerlink" title="4.1 对象的三部分"></a>4.1 对象的三部分</h3><p><strong>对象头</strong>由两部分组成，数组对象再多一个长度字段：</p>
+<ul>
+<li>Mark Word：64 位下占 8 字节，存对象的 identity 哈希码（<code>System.identityHashCode</code> 那个，不是重写后的 <code>hashCode()</code> 返回值）、GC 分代年龄（4 位）、锁状态标志、偏向线程 ID 等。</li>
+<li>类型指针：指向元空间里的类元数据。是否压缩由 JVM 配置和实际堆布局决定：开启压缩类指针时占 4 字节，关闭压缩时占 8 字节。堆较大时压缩可能不可用，但判断条件不止「堆超过 32GB」一条。</li>
+<li>数组长度：只有数组对象有，占 4 字节。</li>
+</ul>
+<p><strong>实例数据</strong>是代码里定义的字段值，包括父类继承下来的字段。HotSpot 会把相同宽度的字段尽量排在一起，父类字段通常排在子类前面；具体的重排规则由 JVM 决定，本文不展开。</p>
+<p><strong>对齐填充</strong>是为了让对象大小凑成 8 字节的倍数。HotSpot 的堆按 8 字节单位管理，对象起始地址按 8 字节对齐，分配和 GC 遍历都更方便。8 字节是常见默认值，不是不可修改的固定值。</p>
+<p><img src="/img/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/object-layout.png" alt="对象的内存布局：对象头、实例数据与对齐填充"></p>
+<table>
+<thead>
+<tr>
+<th>锁状态</th>
+<th>锁标志位</th>
+<th>Mark Word 主要内容</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>无锁</td>
+<td>01</td>
+<td>哈希码、GC 年龄、偏向标志 0</td>
+</tr>
+<tr>
+<td>偏向锁</td>
+<td>01</td>
+<td>偏向线程 ID、epoch、GC 年龄、偏向标志 1</td>
+</tr>
+<tr>
+<td>轻量级锁</td>
+<td>00</td>
+<td>指向栈中锁记录的指针</td>
+</tr>
+<tr>
+<td>重量级锁</td>
+<td>10</td>
+<td>指向 monitor 的指针</td>
+</tr>
+<tr>
+<td>GC 标记</td>
+<td>11</td>
+<td>GC 特殊状态，某些收集器用来记录转发等信息</td>
+</tr>
+</tbody></table>
+<p>表里只列状态，不展开锁升级。注意 Mark Word 的各字段含义随锁状态变化，同一时刻只按当前状态解释，不是同时保存所有信息；哈希码也不是始终存在——对象计算过 identity 哈希后，某些状态下（如进入偏向锁）会与哈希共存冲突，细节留到锁专题。偏向锁在 JDK 15 起默认关闭，后续版本已移除；锁升级的完整过程在并发系列里讲过。</p>
+<h3 id="4-2-从-new-表达式到对象创建完成"><a href="#4-2-从-new-表达式到对象创建完成" class="headerlink" title="4.2 从 new 表达式到对象创建完成"></a>4.2 从 new 表达式到对象创建完成</h3><p>严格说，字节码里 <code>new</code> 和调用构造方法不是同一条指令。<code>Order order = new Order();</code> 对应 <code>new</code>、<code>dup</code>、<code>invokespecial</code>（调 <code>&lt;init&gt;</code>）、<code>astore</code> 几条指令。下面按源码层面把整个过程归纳成五步：</p>
+<ol>
+<li>解析与初始化检查：JVM 先解析常量池里目标类的符号引用；如果类尚未加载或链接，先完成相应过程。特别地，按规范，执行引用某个类的 <code>new</code> 指令时，如果该类尚未初始化，必须先触发类初始化——<code>new</code> 是能触发初始化的指令之一，不只是「检查类在不在」。</li>
+<li>分配内存：在 TLAB 里移动指针，或者在公共 Eden 分配；大对象可能直接进老年代。</li>
+<li>零值初始化：实例字段全部置零，保证没有赋值的字段也有默认值。</li>
+<li>设置对象头：写入 Mark Word、类型指针，数组对象还要写长度。</li>
+<li>执行 <code>&lt;init&gt;</code>：调用构造方法，按代码给字段赋值。</li>
+</ol>
+<p>第 3 步之后，内存分配和零值初始化完成，但这不代表普通 Java 代码已经能合法使用这个还没初始化完的对象引用；第 5 步执行完构造方法，才是代码里看到的状态。构造方法里把 <code>this</code> 逸出给其他线程是另一个并发安全问题，这里不展开。</p>
+<p><img src="/img/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/object-creation-flow.png" alt="从 new 表达式到对象创建完成的五个步骤"></p>
+<h3 id="4-3-一次字节级计算"><a href="#4-3-一次字节级计算" class="headerlink" title="4.3 一次字节级计算"></a>4.3 一次字节级计算</h3><p>64 位 HotSpot 默认开启压缩类指针，<code>new Object()</code> 的大小是 16 字节：</p>
+<ul>
+<li>Mark Word：8 字节</li>
+<li>类型指针：4 字节</li>
+<li>实例数据：0 字节</li>
+<li>对齐填充：4 字节</li>
+</ul>
+<p><code>new int[0]</code> 也是 16 字节：Mark Word 8 加类型指针 4 加数组长度 4，没有元素，也不需要额外填充。如果关掉压缩指针，类型指针变成 8 字节，<code>new Object()</code> 还是 16 字节，但 <code>new int[0]</code> 会变成 24 字节。对象大小不是靠猜，按字段宽度逐项相加，再补到 8 的倍数。</p>
+<h3 id="4-4-对象怎么被找到"><a href="#4-4-对象怎么被找到" class="headerlink" title="4.4 对象怎么被找到"></a>4.4 对象怎么被找到</h3><p>HotSpot 用直接指针：引用（可能来自栈帧局部变量、对象实例字段、静态字段或数组元素）直接指向堆中的对象，对象头的类型指针再指向元空间的类元数据。另一种实现是句柄池，堆里划一块句柄表，引用指向句柄，句柄再指向对象；好处是对象移动时只改句柄，坏处是每次访问多一次跳转。HotSpot 选了直接指针，因为对象访问太频繁，少一次间接寻址更重要。</p>
+<p>对象有了，方法调用时线程自己的状态放在哪？下一章讲三块线程私有区。</p>
+<hr>
+<h2 id="五、线程私有区：每个线程复制一套什么"><a href="#五、线程私有区：每个线程复制一套什么" class="headerlink" title="五、线程私有区：每个线程复制一套什么"></a>五、线程私有区：每个线程复制一套什么</h2><p>程序计数器、虚拟机栈、本地方法栈随线程创建而创建、随线程结束而销毁；栈里存的是栈帧，不是对象。</p>
+<h3 id="5-1-私有的原因：从执行状态看"><a href="#5-1-私有的原因：从执行状态看" class="headerlink" title="5.1 私有的原因：从执行状态看"></a>5.1 私有的原因：从执行状态看</h3><p>第 1 章说了划分原则，这里从线程的实际执行过程看私有为什么必要。每个线程必须维护独立的执行位置和方法调用状态——这是语义上的要求，不只是性能优化：线程 A 的方法调用了 B，线程 B 不应该「看得到」这条调用链。实现上，线程切换时操作系统保存和恢复的是寄存器、指令指针等执行上下文，每个线程的栈本来就独占一块存储；如果真要共享 PC 和栈，就得在每次执行位置读写时同步，切回线程 A 后它也无法从正确的调用链继续——私有是让线程切换「可恢复」的前提。</p>
+<h3 id="5-2-程序计数器"><a href="#5-2-程序计数器" class="headerlink" title="5.2 程序计数器"></a>5.2 程序计数器</h3><p>程序计数器是一块很小的内存，记录当前线程正在执行的字节码指令地址。字节码解释器靠它取下一条指令，分支、循环、跳转、异常处理、线程恢复都依赖它。它的生命周期和线程相同，线程创建时创建，线程销毁时销毁。</p>
+<p>它在概念上类似 CPU 的指令指针，记录线程执行到哪了。但它是虚拟机规范定义的抽象概念，不等同于物理 CPU 寄存器；JIT 编译后的机器码执行，也不依赖一块持续记录字节码地址的固定内存。线程切换后能接着执行，靠的就是这个执行位置被保存和恢复。</p>
+<p>执行 native 方法时，PC 的值是 undefined。原因是 native 方法由 C&#x2F;C++ 执行，跑的不是 JVM 字节码，没有「下一条字节码指令」可以记录。</p>
+<p>PC 是规范里唯一没有定义 <code>OutOfMemoryError</code> 的区域。原因很直接：它只记录一个指令地址，容量固定，不像堆和栈那样随程序运行持续申请内存，规范因此没有为它规定 OOM 条件。至于具体实现里它占的那一小块内存会不会分配失败，规范没有涉及，本文也不做断言。</p>
+<h3 id="5-3-虚拟机栈"><a href="#5-3-虚拟机栈" class="headerlink" title="5.3 虚拟机栈"></a>5.3 虚拟机栈</h3><p>虚拟机栈是一个栈结构，先进后出。每次调用一个方法，该方法对应的栈帧入栈；方法执行完，栈帧出栈。嵌套调用的顺序由这个结构保证：A 调用 B，B 的栈帧压在 A 上面；B 返回，回到 A 继续执行。</p>
+<p><code>-Xss</code> 控制的是线程栈空间大小；最大调用深度由栈帧大小等因素决定，同一个 <code>-Xss</code> 下，局部变量多的方法能嵌套的层数更少。栈帧里存什么，下一章展开。</p>
+<h3 id="5-4-本地方法栈"><a href="#5-4-本地方法栈" class="headerlink" title="5.4 本地方法栈"></a>5.4 本地方法栈</h3><p>本地方法栈为 native 方法服务。native 方法由 C&#x2F;C++ 等语言实现，通过 JNI 调用。JNI 是 Java Native Interface，一套让 Java 调用本地代码的接口，和即时编译器没有关系；JIT 是 Just-In-Time compiler，负责把热点字节码编译成本地机器码。</p>
+<p>规范把本地方法栈列为运行时数据区的一部分。HotSpot 直接把虚拟机栈和本地方法栈合并实现，所以 <code>-Xss</code> 同时影响两者。</p>
+<p><img src="/img/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/thread-private-regions.png" alt="三块线程私有区各自存什么"></p>
+<h3 id="5-5-栈的典型错误"><a href="#5-5-栈的典型错误" class="headerlink" title="5.5 栈的典型错误"></a>5.5 栈的典型错误</h3><p>栈有两种典型错误：</p>
+<ul>
+<li><code>StackOverflowError</code>：线程请求的栈深度超过上限，典型场景是无终止递归。</li>
+<li><code>OutOfMemoryError</code>：规范说，如果栈可以动态扩展，扩展时申请不到内存就抛 OOM。HotSpot 的 Java 栈按 <code>-Xss</code> 预留最大栈空间、不动态扩展，所以更常见的是 SOE；线程创建失败时抛的是 <code>OutOfMemoryError: unable to create new native thread</code>，原因是线程数超过系统限制或本地内存不足。</li>
+</ul>
+<p>排查时用 <code>jstack &lt;pid&gt;</code> 看线程栈；<code>-Xss</code> 调大能缓解 SOE，但根本原因通常是递归没有出口。线程数问题在 Linux 下看 <code>ulimit -u</code>、<code>/proc/sys/kernel/threads-max</code> 和线程池上限。</p>
+<table>
+<thead>
+<tr>
+<th>区域</th>
+<th>存什么</th>
+<th>生命周期</th>
+<th>可能抛什么</th>
+<th>可调参数</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>程序计数器</td>
+<td>当前字节码指令地址</td>
+<td>随线程</td>
+<td>规范未定义</td>
+<td>无</td>
+</tr>
+<tr>
+<td>虚拟机栈</td>
+<td>栈帧</td>
+<td>随线程</td>
+<td><code>StackOverflowError</code>、OOM</td>
+<td><code>-Xss</code></td>
+</tr>
+<tr>
+<td>本地方法栈</td>
+<td>native 方法调用状态</td>
+<td>随线程</td>
+<td><code>StackOverflowError</code>、OOM</td>
+<td><code>-Xss</code>（HotSpot 合并实现）</td>
+</tr>
+</tbody></table>
+<p>栈帧是栈里的基本单位。一个栈帧到底装了什么，下一章拆开看。</p>
+<hr>
+<h2 id="六、栈帧：一次方法调用的全部家当"><a href="#六、栈帧：一次方法调用的全部家当" class="headerlink" title="六、栈帧：一次方法调用的全部家当"></a>六、栈帧：一次方法调用的全部家当</h2><p>栈帧由局部变量表、操作数栈、动态链接、方法返回地址组成。局部变量表容量和操作数栈最大深度在字节码层面就已确定，入栈出栈跟随方法调用与返回。</p>
+<h3 id="6-1-四部分总览"><a href="#6-1-四部分总览" class="headerlink" title="6.1 四部分总览"></a>6.1 四部分总览</h3><p>在字节码层面，方法所需的局部变量表容量和操作数栈最大深度已经确定：Class 文件的 Code 属性里，<code>max_locals</code> 决定局部变量表的最大容量，<code>max_stack</code> 决定操作数栈的最大深度。但栈帧运行时的实际物理布局和大小，由 JVM 的执行方式（解释执行、C1、C2 编译）与具体实现决定，JIT 还可能内联方法、省去独立的栈帧。</p>
+<p><img src="/img/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/stack-frame-structure.png" alt="栈帧的四部分：局部变量表、操作数栈、动态链接、方法返回地址"></p>
+<h3 id="6-2-局部变量表"><a href="#6-2-局部变量表" class="headerlink" title="6.2 局部变量表"></a>6.2 局部变量表</h3><p>局部变量表以 Slot 为逻辑容量单位。boolean、byte、char、short、int、float、reference、returnAddress 占 1 个 Slot；long 和 double 是 8 字节，占 2 个 Slot。要注意 Slot 是规范里的逻辑单位，并没有规定一个 Slot 在物理内存中一定占多少字节，典型实现里可以按 32 位理解，但不能由「有 5 个 Slot」直接推出物理上占 20 字节。</p>
+<p>实例方法的第 0 个 Slot 放 <code>this</code>，静态方法没有这个 Slot。局部变量的作用域结束后，那个 Slot 可能被后面的变量复用，但这不代表原引用会立刻被清零。</p>
+<h3 id="6-3-操作数栈"><a href="#6-3-操作数栈" class="headerlink" title="6.3 操作数栈"></a>6.3 操作数栈</h3><p>操作数栈是方法执行过程中的中转站，先进后出。计算产生的中间结果先压栈，需要时再出栈。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="type">int</span> <span class="title function_">add</span><span class="params">(<span class="type">int</span> a, <span class="type">int</span> b)</span> &#123;</span><br><span class="line">    <span class="type">int</span> <span class="variable">c</span> <span class="operator">=</span> a + b;</span><br><span class="line">    <span class="keyword">return</span> c;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><code>javap -c</code> 看到的字节码：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">0: iload_1</span><br><span class="line">1: iload_2</span><br><span class="line">2: iadd</span><br><span class="line">3: istore_3</span><br><span class="line">4: iload_3</span><br><span class="line">5: ireturn</span><br></pre></td></tr></table></figure>
+
+<p>逐条执行的过程（假设调用 <code>add(1, 2)</code>）：</p>
+<table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>指令</th>
+<th>局部变量表</th>
+<th>操作数栈</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>初始</td>
+<td>-</td>
+<td>slot0&#x3D;this，slot1&#x3D;a&#x3D;1，slot2&#x3D;b&#x3D;2</td>
+<td>空</td>
+</tr>
+<tr>
+<td>1</td>
+<td><code>iload_1</code></td>
+<td>同上</td>
+<td>1</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>iload_2</code></td>
+<td>同上</td>
+<td>1，2</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>iadd</code></td>
+<td>同上</td>
+<td>3</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>istore_3</code></td>
+<td>slot3&#x3D;c&#x3D;3</td>
+<td>空</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>iload_3</code></td>
+<td>同上</td>
+<td>3</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>ireturn</code></td>
+<td>同上</td>
+<td>返回 3，栈帧弹出</td>
+</tr>
+</tbody></table>
+<p><code>iadd</code> 不是「遇到加号先把 b 压进来」。就这条算术指令的执行过程而言，字节码类似后缀表达式求值：先把两个操作数都压栈，<code>iadd</code> 再从栈顶弹出两个值，相加后把结果压回去。常见误解是「b 准备进栈时发现前面是加号」，这个顺序实际不会发生。</p>
+<p><img src="/img/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/operand-stack-trace.png" alt="iadd 执行前后操作数栈的变化"></p>
+<h3 id="6-4-动态链接与方法分派"><a href="#6-4-动态链接与方法分派" class="headerlink" title="6.4 动态链接与方法分派"></a>6.4 动态链接与方法分派</h3><p>第三章已经介绍了运行时常量池和符号引用的解析。不过，常量池只是提供了方法与字段的信息，真正执行方法调用的是当前线程。这一节从栈帧的角度，看一次调用怎么利用这些信息。</p>
+<p>每个栈帧持有指向当前方法所属类的运行时常量池的引用。字节码里的方法调用、字段访问都是符号引用，不是地址。要真正执行，涉及两个容易混淆的步骤：解析和分派。它们解决的问题不同：</p>
+<table>
+<thead>
+<tr>
+<th>过程</th>
+<th>解决的问题</th>
+<th>发生时机</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>符号引用解析</td>
+<td>这个符号引用对应哪个类、字段或方法</td>
+<td>可在类加载时，也可延迟到第一次使用</td>
+</tr>
+<tr>
+<td>动态分派</td>
+<td>根据接收者的实际类型，最终调用哪个方法实现</td>
+<td>每次调用时运行时确定</td>
+</tr>
+</tbody></table>
+<p>解析把符号引用换成直接引用。直接引用的具体形式是实现相关的，可能是指针、偏移量或方法表索引，不用统一理解成「方法入口地址」。如果目标类还没加载，解析会先触发类加载。</p>
+<p>分派决定的是 <code>invokevirtual</code>、<code>invokeinterface</code> 最终执行哪个实现。看一个例子：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">Animal</span> <span class="variable">animal</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">Dog</span>();</span><br><span class="line">animal.eat();</span><br></pre></td></tr></table></figure>
+
+<p>即使 <code>Animal.eat()</code> 的符号引用早已解析完成，运行时接收者 <code>animal</code> 的实际类型是 <code>Dog</code>，调用的是 <code>Dog.eat()</code>。所以不能把 <code>invokevirtual</code> &#x2F; <code>invokeinterface</code> 理解成「第一次调用就永久替换成某个固定入口」——分派在每次调用时都按接收者的实际类型重新确定。</p>
+<p>回到第 3 章的 <code>OrderService</code>：<code>invokeinterface #13</code> 解析拿到的是 <code>OrderMapper</code> 接口里 <code>selectById</code> 的方法信息；运行时接收者 <code>mapper</code> 的实际类型可能是任意实现类，执行的是该实现的方法——如果它是代理对象，就走代理实现。这正是解析与分派的分工。</p>
+<p><img src="/img/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/dynamic-link.png" alt="动态链接与分派：栈帧如何利用运行时常量池完成一次方法调用"></p>
+<h3 id="6-5-方法返回地址与异常返回"><a href="#6-5-方法返回地址与异常返回" class="headerlink" title="6.5 方法返回地址与异常返回"></a>6.5 方法返回地址与异常返回</h3><p>方法 A 调用方法 B 时，调用要记录「执行完回到哪里」。按解释器模型来理解，就是把 A 的下一条字节码指令地址（当时 PC 的值）存进 B 的栈帧；B 正常返回时，这个地址被恢复给 PC，A 从下一条指令继续执行。规范只要求调用完成后能恢复调用者的执行状态、并把返回值传给调用者，返回信息具体怎么存由实现决定。</p>
+<p>异常返回不一样。方法抛出异常时，JVM 从当前方法的异常表里找能捕获的 handler：</p>
+<ul>
+<li>异常在当前方法内被捕获：执行跳转到 handler，当前栈帧不销毁；</li>
+<li>当前方法捕获不了：当前栈帧弹出，回到调用方继续找，逐层向上，直到被捕获或到达线程栈顶。</li>
+</ul>
+<p>所以「异常一定销毁栈帧」不成立——只有那些捕获不了异常的方法，栈帧才会被逐层弹出。</p>
+<hr>
+<h2 id="七、直接内存：不在规范里，却最容易被忽略的一块"><a href="#七、直接内存：不在规范里，却最容易被忽略的一块" class="headerlink" title="七、直接内存：不在规范里，却最容易被忽略的一块"></a>七、直接内存：不在规范里，却最容易被忽略的一块</h2><p>直接内存不在运行时数据区内，由 NIO 的 <code>DirectByteBuffer</code> 在本地内存申请，受 <code>-XX:MaxDirectMemorySize</code> 限制。它省掉一次堆内到堆外的拷贝，代价是分配和回收更贵。</p>
+<h3 id="7-1-堆外内存的用途"><a href="#7-1-堆外内存的用途" class="headerlink" title="7.1 堆外内存的用途"></a>7.1 堆外内存的用途</h3><p>垃圾回收会移动对象，堆内对象的地址不稳定；而 HotSpot 里常见的 NIO 实现，native 的 I&#x2F;O 调用需要一块地址固定的缓冲区。用堆内 buffer 做文件或网络读写时，数据通常要在一块堆外的临时缓冲区里中转，再搬到堆内缓冲区；多一次拷贝。直接内存在堆外分配，地址固定，省掉这次拷贝。要说明的是，这是 HotSpot 常见 NIO 实现的处理方式，不是说所有 JNI 或本地 I&#x2F;O 都必须先复制到堆外。</p>
+<h3 id="7-2-两次拷贝与一次拷贝"><a href="#7-2-两次拷贝与一次拷贝" class="headerlink" title="7.2 两次拷贝与一次拷贝"></a>7.2 两次拷贝与一次拷贝</h3><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// read() 是读取，数据从内核流向缓冲区</span></span><br><span class="line"><span class="comment">// 堆内缓冲区：内核 -&gt; 临时直接缓冲区 -&gt; 堆</span></span><br><span class="line"><span class="type">ByteBuffer</span> <span class="variable">heapBuffer</span> <span class="operator">=</span> ByteBuffer.allocate(<span class="number">1024</span>);</span><br><span class="line">channel.read(heapBuffer);</span><br><span class="line"></span><br><span class="line"><span class="comment">// 直接缓冲区：内核 -&gt; 直接缓冲区</span></span><br><span class="line"><span class="type">ByteBuffer</span> <span class="variable">directBuffer</span> <span class="operator">=</span> ByteBuffer.allocateDirect(<span class="number">1024</span>);</span><br><span class="line">channel.read(directBuffer);</span><br></pre></td></tr></table></figure>
+
+<p><img src="/img/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/direct-memory-io.png" alt="堆内缓冲区与直接缓冲区的 I/O 数据流对比（read 方向）"></p>
+<p>HotSpot 通常会复用一块临时的直接缓冲区来做这次拷贝，不是每次新建；但拷贝本身仍然发生。数据量大、I&#x2F;O 频繁时，这一次拷贝的成本会被放大，直接内存的优势才明显。另外，直接内存不等于零拷贝，用户态和内核态之间仍然可能有数据复制。</p>
+<table>
+<thead>
+<tr>
+<th>对比项</th>
+<th>堆内存</th>
+<th>直接内存</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>分配位置</td>
+<td>Java 堆</td>
+<td>本地内存</td>
+</tr>
+<tr>
+<td>上限参数</td>
+<td><code>-Xmx</code></td>
+<td><code>-XX:MaxDirectMemorySize</code></td>
+</tr>
+<tr>
+<td>I&#x2F;O 拷贝次数</td>
+<td>多一次堆内到堆外的拷贝</td>
+<td>不需要这次拷贝</td>
+</tr>
+<tr>
+<td>回收方式</td>
+<td>GC 管理</td>
+<td>Cleaner 释放</td>
+</tr>
+<tr>
+<td>适用场景</td>
+<td>普通对象</td>
+<td>大文件、网络 I&#x2F;O 缓冲区</td>
+</tr>
+</tbody></table>
+<h3 id="7-3-分配、回收与上限"><a href="#7-3-分配、回收与上限" class="headerlink" title="7.3 分配、回收与上限"></a>7.3 分配、回收与上限</h3><p><code>DirectByteBuffer</code> 包装对象本身在堆里，由 GC 管理；它指向的堆外内存由 <code>Unsafe.allocateMemory</code> 申请。回收靠 Cleaner：当引用处理机制发现这个 <code>DirectByteBuffer</code> 满足清理条件（不可达）后，Cleaner 的清理动作调用 <code>Unsafe.freeMemory</code> 释放底层内存。也就是说，底层堆外内存不是被 GC 直接扫描回收的，释放时机不确定；<code>slice()</code>、<code>duplicate()</code> 产生的关联缓冲区还可能继续持有这块内存。</p>
+<p>上限方面，<code>-XX:MaxDirectMemorySize</code> 主要限制的是 NIO 直接缓冲区的容量统计，不是整个 JVM 的堆外内存，也不限制所有 <code>Unsafe.allocateMemory()</code> 的申请。未设置时默认取 <code>Runtime.maxMemory()</code>，可以近似理解成 <code>-Xmx</code>，但不是所有情况都严格相等。超出上限抛 <code>OutOfMemoryError: Direct buffer memory</code>。</p>
+<h3 id="7-4-JVM-进程到底占多少内存"><a href="#7-4-JVM-进程到底占多少内存" class="headerlink" title="7.4 JVM 进程到底占多少内存"></a>7.4 JVM 进程到底占多少内存</h3><p>前面各章的内存加起来，就能回答一个问题：为什么设了 <code>-Xmx512m</code>，进程实际占用却可能超过 512MB。一个 JVM 进程的内存大致由这几部分组成：堆（<code>-Xmx</code>）、元空间、线程栈（每线程一份 <code>-Xss</code>）、Code Cache、直接内存，外加 JVM 自身的开销。堆外部分不归 <code>-Xmx</code> 管，所以进程占用 &#x3D; 堆 + 各堆外区域，往往明显大于 <code>-Xmx</code>。</p>
+<p>看内存数字时还要分清四个概念，它们的口径不同：</p>
+<table>
+<thead>
+<tr>
+<th>概念</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Reserved</td>
+<td>已预留的虚拟地址空间，还没有真正分配物理内存</td>
+</tr>
+<tr>
+<td>Committed</td>
+<td>已提交、JVM 可以使用的内存</td>
+</tr>
+<tr>
+<td>Used</td>
+<td>其中被实际数据占用的部分</td>
+</tr>
+<tr>
+<td>RSS</td>
+<td>进程当前驻留在物理内存中的页面规模</td>
+</tr>
+</tbody></table>
+<p>四者的关系是 Reserved ≥ Committed ≥ Used；RSS 受操作系统换页影响，和 Used 不直接相等。排查进程内存问题时先说清自己看的是哪个口径，再对比排查。想看 JVM 各区域的实际占用，可以用 <code>-XX:NativeMemoryTracking=detail</code> 启动，再执行 <code>jcmd &lt;pid&gt; VM.native_memory summary</code>，报告里各区域的 committed 就是中间那层口径——它不等于 RSS，也覆盖不到第三方本地库（如 Netty 的 JNI 分配）直接申请的内存。这部分展开属于操作系统内存管理，本文只到这里。</p>
+<p>这些区域都讲完了。把它们放进一次真实请求，会怎么走？下一章串起来。</p>
+<hr>
+<h2 id="八、综合实例：一个-main-方法的内存轨迹"><a href="#八、综合实例：一个-main-方法的内存轨迹" class="headerlink" title="八、综合实例：一个 main 方法的内存轨迹"></a>八、综合实例：一个 main 方法的内存轨迹</h2><p>前面按区域拆开讲，这一章用一段不依赖框架的 Java 程序按时间顺序串起来。开头的 <code>Demo</code> 是为了引出内存区域，这里换成稍完整一点的例子，观察各区域怎么协作。</p>
+<h3 id="8-1-代码"><a href="#8-1-代码" class="headerlink" title="8.1 代码"></a>8.1 代码</h3><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">OrderDemo</span> &#123;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">static</span> <span class="keyword">final</span> <span class="type">int</span> <span class="variable">MAX_COUNT</span> <span class="operator">=</span> <span class="number">100</span>;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">static</span> <span class="keyword">void</span> <span class="title function_">main</span><span class="params">(String[] args)</span> &#123;</span><br><span class="line">        <span class="type">OrderService</span> <span class="variable">service</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">OrderService</span>();</span><br><span class="line">        <span class="type">Order</span> <span class="variable">order</span> <span class="operator">=</span> service.create(<span class="number">1L</span>, <span class="number">99</span>);</span><br><span class="line">        System.out.println(<span class="string">&quot;订单金额：&quot;</span> + order.getAmount());</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">OrderService</span> &#123;</span><br><span class="line">    Order <span class="title function_">create</span><span class="params">(Long id, <span class="type">int</span> amount)</span> &#123;</span><br><span class="line">        <span class="type">Order</span> <span class="variable">order</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">Order</span>(id, amount);</span><br><span class="line">        <span class="keyword">return</span> order;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">Order</span> &#123;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> Long id;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">int</span> amount;</span><br><span class="line"></span><br><span class="line">    Order(Long id, <span class="type">int</span> amount) &#123;</span><br><span class="line">        <span class="built_in">this</span>.id = id;</span><br><span class="line">        <span class="built_in">this</span>.amount = amount;</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    <span class="type">int</span> <span class="title function_">getAmount</span><span class="params">()</span> &#123;</span><br><span class="line">        <span class="keyword">return</span> amount;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>整段程序只有三个类、一次方法调用、两次 <code>new</code>、一次字符串拼接和一次标准输出，没有 Spring、MyBatis、HTTP 和数据库。这样每一步的内存变化都能直接对应前面的章节。</p>
+<h3 id="8-2-启动：类加载与-main-入栈"><a href="#8-2-启动：类加载与-main-入栈" class="headerlink" title="8.2 启动：类加载与 main 入栈"></a>8.2 启动：类加载与 main 入栈</h3><p><code>java OrderDemo</code> 启动后：</p>
+<ul>
+<li>JVM 按需加载 <code>OrderDemo</code>、<code>OrderService</code>、<code>Order</code>。类元数据进入元空间，堆里为每个类创建 Class 对象。</li>
+<li><code>MAX_COUNT</code> 是编译期常量，值写在字段的 <code>ConstantValue</code> 属性里；<code>&quot;订单金额：&quot;</code> 是字面量，进入字符串常量池（JDK 7 起池化对象在堆）。</li>
+<li>main 线程创建自己的 PC 和虚拟机栈；<code>main</code> 方法入栈，局部变量表里预留 <code>args</code>、<code>service</code>、<code>order</code> 的位置。</li>
+</ul>
+<h3 id="8-3-执行：两次-new-和一次调用"><a href="#8-3-执行：两次-new-和一次调用" class="headerlink" title="8.3 执行：两次 new 和一次调用"></a>8.3 执行：两次 new 和一次调用</h3><ol>
+<li><code>new OrderService()</code>：对象在 Eden 分配，<code>service</code> 引用指向它。</li>
+<li>调用 <code>service.create(1L, 99)</code>：<code>this</code>、<code>id</code>、<code>amount</code> 依次压入操作数栈；<code>create</code> 栈帧入栈，参数转移到它的局部变量表；<code>main</code> 的下一条指令地址写入 <code>create</code> 栈帧的返回地址。</li>
+<li><code>new Order(id, amount)</code>：对象同样走 TLAB 在 Eden 分配；对象头的类型指针指向元空间里的 <code>Order</code> 类元数据；构造方法把 <code>id</code>、<code>amount</code> 写进实例数据。</li>
+<li><code>create</code> 返回：栈帧弹出，返回值引用压回 <code>main</code> 的操作数栈，再存入局部变量 <code>order</code>。</li>
+<li><code>order.getAmount()</code>：又一次方法调用，走同样的栈帧入栈、操作数栈传参、返回流程。</li>
+</ol>
+<p>这里能看到两个细节：</p>
+<ul>
+<li><code>main</code> 的 <code>order</code> 和 <code>create</code> 里的 <code>order</code> 是两个不同的局部变量 Slot，但它们指向堆里同一个 <code>Order</code> 对象。线程私有的是变量，对象本身在共享的堆里。</li>
+<li><code>1L</code> 会装箱成 <code>Long</code>。如果走 <code>Long.valueOf()</code> 且值在 -128 到 127 之间，可能复用缓存对象；不是所有该范围的 Long 都必然同一个。</li>
+</ul>
+<h3 id="8-4-输出：字符串拼接与标准输出"><a href="#8-4-输出：字符串拼接与标准输出" class="headerlink" title="8.4 输出：字符串拼接与标准输出"></a>8.4 输出：字符串拼接与标准输出</h3><p><code>&quot;订单金额：&quot; + order.getAmount()</code> 在 JDK 8 编译成 <code>StringBuilder</code> 的 <code>append</code> 链，过程中产生 <code>StringBuilder</code> 和结果字符串等临时对象，通常在 TLAB 里分配，用完即弃。</p>
+<p><code>System.out.println</code> 最终调用 native 的写操作，这段 native 代码走本地方法栈。标准输出不涉及第 7 章的直接内存；如果改成用 <code>FileChannel</code> 写文件，才会进入堆外缓冲区那条路径。</p>
+<h3 id="8-5-结束：对象什么时候变成垃圾"><a href="#8-5-结束：对象什么时候变成垃圾" class="headerlink" title="8.5 结束：对象什么时候变成垃圾"></a>8.5 结束：对象什么时候变成垃圾</h3><ul>
+<li><code>main</code> 返回，栈帧弹出，局部变量 <code>service</code>、<code>order</code> 的引用消失。</li>
+<li>如果此时没有其他强引用，<code>OrderService</code>、<code>Order</code>、<code>StringBuilder</code> 等对象就变成不可达，在之后的 GC 中被回收；还在 Eden 就跟着 Minor GC 清掉。</li>
+<li>如果 GC 发生时对象还活着，会被复制到 Survivor，年龄加 1；连续多次存活才晋升老年代。</li>
+<li><code>OrderDemo</code> 的 Class 对象和常量池在类加载器存活期间一直可达，长期存活。</li>
+</ul>
+<p><img src="/img/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/request-memory-trace.png" alt="一个 main 方法执行过程中各区域留下的痕迹"></p>
+<p>把整个过程汇总成一张轨迹表，这张表也是全文的索引——每一行都能对应回前面的某一章：</p>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>涉及区域</th>
+<th>核心知识点</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>类加载</td>
+<td>元空间、堆</td>
+<td>类元数据、运行时常量池、Class 对象（第 3 章）</td>
+</tr>
+<tr>
+<td>类初始化</td>
+<td>堆</td>
+<td><code>ConstantValue</code>、<code>&lt;clinit&gt;</code>（3.4）</td>
+</tr>
+<tr>
+<td>main 入栈</td>
+<td>程序计数器、虚拟机栈</td>
+<td>执行位置、栈帧、局部变量表（第 5 章）</td>
+</tr>
+<tr>
+<td>new OrderService</td>
+<td>堆的 Eden、TLAB</td>
+<td>TLAB、对象头（2.4、第 4 章）</td>
+</tr>
+<tr>
+<td>调用 create</td>
+<td>虚拟机栈</td>
+<td>操作数栈传参、返回地址（第 6 章）</td>
+</tr>
+<tr>
+<td>new Order</td>
+<td>堆的 Eden、TLAB</td>
+<td>对象头、类型指针指向类元数据（第 4 章）</td>
+</tr>
+<tr>
+<td>字符串拼接</td>
+<td>堆</td>
+<td><code>StringBuilder</code> 等临时对象（2.1）</td>
+</tr>
+<tr>
+<td>标准输出</td>
+<td>本地方法栈</td>
+<td>native 写操作（5.4）</td>
+</tr>
+<tr>
+<td>main 返回</td>
+<td>虚拟机栈、堆</td>
+<td>栈帧弹出、引用消失（2.5）</td>
+</tr>
+<tr>
+<td>后续 GC</td>
+<td>堆</td>
+<td>不可达回收、Survivor 复制、晋升（2.5）</td>
+</tr>
+</tbody></table>
+<h3 id="8-6-应用运行中的四种内存故障"><a href="#8-6-应用运行中的四种内存故障" class="headerlink" title="8.6 应用运行中的四种内存故障"></a>8.6 应用运行中的四种内存故障</h3><p>以这段程序所在的应用为例，四块区域都可能出故障：</p>
+<table>
+<thead>
+<tr>
+<th>故障</th>
+<th>对应区域</th>
+<th>典型原因</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>Java heap space</code></td>
+<td>堆</td>
+<td>对象创建过快，或被静态集合长期持有</td>
+</tr>
+<tr>
+<td><code>Metaspace</code></td>
+<td>元空间</td>
+<td>动态生成大量类，或类加载器泄漏</td>
+</tr>
+<tr>
+<td><code>unable to create new native thread</code></td>
+<td>线程栈与本地内存</td>
+<td>线程数无上限，超过系统限制</td>
+</tr>
+<tr>
+<td><code>Direct buffer memory</code></td>
+<td>直接内存</td>
+<td>反复 <code>allocateDirect</code>，缓冲区未释放</td>
+</tr>
+</tbody></table>
+<p>这四种报错分别指向四块区域。看到报错先定位区域，再判断是容量不足还是泄漏，这比背参数表有用。</p>
+<hr>
+<h2 id="九、总结"><a href="#九、总结" class="headerlink" title="九、总结"></a>九、总结</h2><p>回到开头的问题：一条 <code>new</code> 到底碰了哪些内存。第 8 章那张轨迹表已经按时间顺序给了答案，这里按区域收拢一遍。</p>
+<ul>
+<li>共享区：堆放对象，方法区（元空间）放类元数据和运行时常量池；JDK 7 起池化的字符串对象在堆，JDK 8 起元空间在本地内存。</li>
+<li>私有区：PC 记执行位置，虚拟机栈装栈帧，本地方法栈服务 native 方法；栈帧由局部变量表、操作数栈、动态链接、方法返回地址组成。</li>
+<li>堆外：直接内存由 <code>DirectByteBuffer</code> 申请，省掉一次堆内到堆外的拷贝，受 <code>-XX:MaxDirectMemorySize</code> 限制。</li>
+<li>故障对应：每个区域有自己的错误类型，报错先定位区域，再判断容量不足还是泄漏。</li>
+</ul>
+<p>开头那个 <code>new Order(1L, 99)</code> 现在可以完整走一遍：类检查与分配进堆（第 2 章）、类结构查元空间（第 3 章）、对象头指向类元数据（第 4 章）、方法执行靠栈帧（第 5、6 章）、数据出门可能过直接内存（第 7 章）、对象死活由 GC 判定。能够把这五个问题连成一条线，比单独记住二十个 JVM 知识点更有用。</p>
+<p>一句话记住：<strong>内存区域不是一张要背的地图，而是一张责任表：谁存放、谁管理、谁回收。</strong></p>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://LI-S-H.github.io">青山木</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://li-s-h.github.io/2026/12/03/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/">https://li-s-h.github.io/2026/12/03/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://LI-S-H.github.io" target="_blank">青山木</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E5%A0%86/">堆</a><a class="post-meta__tags" href="/tags/Java/">Java</a><a class="post-meta__tags" href="/tags/JVM/">JVM</a><a class="post-meta__tags" href="/tags/%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F/">内存区域</a><a class="post-meta__tags" href="/tags/%E8%99%9A%E6%8B%9F%E6%9C%BA%E6%A0%88/">虚拟机栈</a><a class="post-meta__tags" href="/tags/%E6%A0%88%E5%B8%A7/">栈帧</a><a class="post-meta__tags" href="/tags/%E6%96%B9%E6%B3%95%E5%8C%BA/">方法区</a><a class="post-meta__tags" href="/tags/%E5%85%83%E7%A9%BA%E9%97%B4/">元空间</a><a class="post-meta__tags" href="/tags/%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98/">直接内存</a></div><div class="post-share"><div class="social-share" data-image="/img/title-picture/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99.jpg" data-sites="facebook,x,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related full-width" href="/2026/11/30/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/" title="ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取"><img class="cover" src="/img/title-picture/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取</div></div><div class="info-2"><div class="info-item-1">从「一次请求的上下文该放在哪」讲起，说清 ThreadLocal 为什么把 key 和 value 的位置反过来、开放寻址怎么探测、内存泄漏要满足哪两个条件、JDK 的三层清理机制各自扫多大范围，再接到线程池的运行机制与参数估算、拒绝策略兜底，最后落到 Future 拿结果的坑和 CompletableFuture 补了哪五块。</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/2026/09/06/Hot%20100%20---%20%E5%89%8D%20K%20%E4%B8%AA%E9%AB%98%E9%A2%91%E5%85%83%E7%B4%A0/" title="Hot 100 --- 前 K 个高频元素"><img class="cover" src="/img/title-picture/%E5%8A%9B%E6%89%A3.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-09-06</div><div class="info-item-2">Hot 100 --- 前 K 个高频元素</div></div><div class="info-2"><div class="info-item-1">本文讲解前 K 个高频元素的核心思路：哈希表统计频率 + 按频率比较的大小为 k 的最小堆，框架复用第 K 大元素，只换比较器</div></div></div></a><a class="pagination-related" href="/2026/11/01/%E5%A4%9A%E7%BA%BF%E7%A8%8B%E4%B8%BA%E4%BB%80%E4%B9%88%E4%BC%9A%E8%AF%BB%E5%88%B0%E6%97%A7%E5%80%BC%EF%BC%9F%E4%BB%8E%20CPU%20%E7%BC%93%E5%AD%98%E3%80%81JMM%20%E5%88%B0%20volatile%20%E7%9A%84%E5%85%A8%E9%93%BE%E8%B7%AF%E6%8B%86%E8%A7%A3/" title="多线程为什么会读到旧值？从 CPU 缓存、JMM 到 volatile 的全链路拆解"><img class="cover" src="/img/title-picture/%E5%A4%9A%E7%BA%BF%E7%A8%8B%E4%B8%BA%E4%BB%80%E4%B9%88%E4%BC%9A%E8%AF%BB%E5%88%B0%E6%97%A7%E5%80%BC%EF%BC%9F%E4%BB%8E%20CPU%20%E7%BC%93%E5%AD%98%E3%80%81JMM%20%E5%88%B0%20volatile%20%E7%9A%84%E5%85%A8%E9%93%BE%E8%B7%AF%E6%8B%86%E8%A7%A3.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-11-01</div><div class="info-item-2">多线程为什么会读到旧值？从 CPU 缓存、JMM 到 volatile 的全链路拆解</div></div><div class="info-2"><div class="info-item-1">一段 flag 标志位的代码，线程 B 明明看到 flag=true，却可能打印出 a=0。本文先分清并发问题的两类根源——缓存/重排与线程交错，再从 CPU 三级缓存、指令重排序讲到 JMM 的主内存/本地内存、八种操作与 happens-before，最后落到 volatile 的可见性、内存屏障和 DCL 半初始化问题。</div></div></div></a><a class="pagination-related" href="/2026/10/15/%E4%B8%80%E6%96%87%E6%90%9E%E6%87%82%20Spring%20AI%20Alibaba%20Graph%EF%BC%9A%E7%8A%B6%E6%80%81%E9%A9%B1%E5%8A%A8%E7%9A%84%20AI%20Agent%20%E7%BC%96%E6%8E%92%E5%BC%95%E6%93%8E/" title="一文搞懂 Spring AI Alibaba Graph：状态驱动的 AI Agent 编排引擎"><img class="cover" src="/img/title-picture/%E4%B8%80%E6%96%87%E6%90%9E%E6%87%82%20Spring%20AI%20Alibaba%20Graph%EF%BC%9A%E7%8A%B6%E6%80%81%E9%A9%B1%E5%8A%A8%E7%9A%84%20AI%20Agent%20%E7%BC%96%E6%8E%92%E5%BC%95%E6%93%8E.png" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-10-15</div><div class="info-item-2">一文搞懂 Spring AI Alibaba Graph：状态驱动的 AI Agent 编排引擎</div></div><div class="info-2"><div class="info-item-1">从 ReAct 快速入门到核心概念拆解，讲透 Spring AI Alibaba Graph 状态驱动的图编排引擎：OverAllState、NodeAction、条件边与 Dispatcher、并行扇出扇入、Checkpoint 持久化与中断恢复（HITL），附完整装配示例与避坑清单。</div></div></div></a><a class="pagination-related" href="/2026/11/30/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/" title="ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取"><img class="cover" src="/img/title-picture/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-11-30</div><div class="info-item-2">ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取</div></div><div class="info-2"><div class="info-item-1">从「一次请求的上下文该放在哪」讲起，说清 ThreadLocal 为什么把 key 和 value 的位置反过来、开放寻址怎么探测、内存泄漏要满足哪两个条件、JDK 的三层清理机制各自扫多大范围，再接到线程池的运行机制与参数估算、拒绝策略兜底，最后落到 Future 拿结果的坑和 CompletableFuture 补了哪五块。</div></div></div></a><a class="pagination-related" href="/2026/10/16/Java%20%E5%B9%B6%E5%8F%91%E5%9F%BA%E7%A1%80%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%E8%BF%9B%E7%A8%8B%E4%B8%8E%E7%BA%BF%E7%A8%8B%E5%88%B0%E5%A4%9A%E7%BA%BF%E7%A8%8B%E3%80%81%E7%BA%BF%E7%A8%8B%E5%AE%89%E5%85%A8%E4%B8%8E%E6%AD%BB%E9%94%81/" title="Java 并发基础全解：从进程与线程到多线程、线程安全与死锁"><img class="cover" src="/img/title-picture/Java%20%E5%B9%B6%E5%8F%91%E5%9F%BA%E7%A1%80%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%E8%BF%9B%E7%A8%8B%E4%B8%8E%E7%BA%BF%E7%A8%8B%E5%88%B0%E5%A4%9A%E7%BA%BF%E7%A8%8B%E3%80%81%E7%BA%BF%E7%A8%8B%E5%AE%89%E5%85%A8%E4%B8%8E%E6%AD%BB%E9%94%81.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-10-16</div><div class="info-item-2">Java 并发基础全解：从进程与线程到多线程、线程安全与死锁</div></div><div class="info-2"><div class="info-item-1">并发是一座楼，地基是"进程与线程"。本文按"先概念、后原理、再问题"的顺序，从进程与线程是什么讲起，逐层拆开线程私有/共享的资源、Java 线程与操作系统线程的映射、并发与并行、多线程的收益与代价，直到线程生命周期、上下文切换、线程安全与死锁，配全流程图、状态转换表与可运行代码。</div></div></div></a><a class="pagination-related" href="/2026/09/06/Hot%20100%20---%20%E6%95%B0%E6%8D%AE%E6%B5%81%E7%9A%84%E4%B8%AD%E4%BD%8D%E6%95%B0/" title="Hot 100 --- 数据流的中位数"><img class="cover" src="/img/title-picture/%E5%8A%9B%E6%89%A3.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-09-06</div><div class="info-item-2">Hot 100 --- 数据流的中位数</div></div><div class="info-2"><div class="info-item-1">本文讲解数据流的中位数的核心思路：大顶堆存小的一半 + 小顶堆存大的一半，堆顶就是中位数，O(log n) 维护</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/%E5%A4%B4%E5%83%8F.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">青山木</div><div class="author-info-description">正在学习Java后端开发＋智能体开发，希望能与大家多多交流</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">125</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">314</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">9</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/LI-S-H"><i class="fab fa-github"></i><span>Follow Me</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/LI-S-H" target="_blank" title="Github"><i class="fab fa-github" style="color: #24292e;"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">欢迎来到我的博客，记录学习与成长的点滴。</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81JVM-%E4%B8%BA%E4%BB%80%E4%B9%88%E8%A6%81%E6%8A%8A%E5%86%85%E5%AD%98%E5%88%86%E5%8C%BA"><span class="toc-text">一、JVM 为什么要把内存分区</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-1-%E4%BA%94%E5%9D%97%E8%BF%90%E8%A1%8C%E6%97%B6%E6%95%B0%E6%8D%AE%E5%8C%BA"><span class="toc-text">1.1 五块运行时数据区</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-2-%E7%90%86%E8%A7%A3%E8%BF%90%E8%A1%8C%E6%97%B6%E6%95%B0%E6%8D%AE%E5%8C%BA%E7%9A%84%E4%B8%89%E4%B8%AA%E7%BB%B4%E5%BA%A6%EF%BC%9A%E5%85%B1%E4%BA%AB%E6%80%A7%E3%80%81%E7%94%9F%E5%91%BD%E5%91%A8%E6%9C%9F%E4%B8%8E%E6%95%85%E9%9A%9C%E5%AE%9A%E4%BD%8D"><span class="toc-text">1.2 理解运行时数据区的三个维度：共享性、生命周期与故障定位</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-3-%E7%BA%BF%E7%A8%8B%E8%A7%86%E8%A7%92%EF%BC%9A%E5%85%B1%E4%BA%AB%E4%B8%80%E4%BB%BD%EF%BC%8C%E7%A7%81%E6%9C%89%E5%90%84%E4%B8%80%E4%BB%BD"><span class="toc-text">1.3 线程视角：共享一份，私有各一份</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-4-%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E5%9C%A8%E5%93%AA"><span class="toc-text">1.4 直接内存在哪</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E5%A0%86%EF%BC%9A%E5%AF%B9%E8%B1%A1%E5%94%AF%E4%B8%80%E7%9A%84%E5%AE%B6%EF%BC%8C%E4%B9%9F%E6%98%AF-GC-%E7%9A%84%E4%B8%BB%E6%88%98%E5%9C%BA"><span class="toc-text">二、堆：对象唯一的家，也是 GC 的主战场</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#2-1-%E5%A0%86%E9%87%8C%E6%94%BE%E4%BB%80%E4%B9%88"><span class="toc-text">2.1 堆里放什么</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-2-%E5%AD%97%E7%AC%A6%E4%B8%B2%E5%B8%B8%E9%87%8F%E6%B1%A0%E7%9A%84%E4%BD%8D%E7%BD%AE"><span class="toc-text">2.2 字符串常量池的位置</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-3-%E6%96%B0%E7%94%9F%E4%BB%A3%E4%B8%8E%E8%80%81%E5%B9%B4%E4%BB%A3"><span class="toc-text">2.3 新生代与老年代</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-4-%E5%AF%B9%E8%B1%A1%E6%80%8E%E4%B9%88%E6%94%BE%E8%BF%9B%E5%8E%BB%EF%BC%9ATLAB%E3%80%81%E6%8C%87%E9%92%88%E7%A2%B0%E6%92%9E%E4%B8%8E%E7%A9%BA%E9%97%B2%E5%88%97%E8%A1%A8"><span class="toc-text">2.4 对象怎么放进去：TLAB、指针碰撞与空闲列表</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-5-%E4%B8%80%E4%B8%AA%E5%AF%B9%E8%B1%A1%E7%9A%84%E5%85%B8%E5%9E%8B%E7%94%9F%E5%91%BD%E5%91%A8%E6%9C%9F"><span class="toc-text">2.5 一个对象的典型生命周期</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-6-%E5%A0%86%E7%9A%84%E5%85%B8%E5%9E%8B%E9%94%99%E8%AF%AF%EF%BC%9AJava-heap-space"><span class="toc-text">2.6 堆的典型错误：Java heap space</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E4%B8%8E%E5%85%83%E7%A9%BA%E9%97%B4%EF%BC%9A%E7%B1%BB%E7%9A%84%E6%88%B7%E5%8F%A3%E6%9C%AC"><span class="toc-text">三、方法区与元空间：类的户口本</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#3-1-%E6%96%B9%E6%B3%95%E5%8C%BA%E7%9A%84%E5%AE%9A%E4%B9%89%E4%B8%8E%E8%81%8C%E8%B4%A3"><span class="toc-text">3.1 方法区的定义与职责</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-2-%E6%B0%B8%E4%B9%85%E4%BB%A3%E5%88%B0%E5%85%83%E7%A9%BA%E9%97%B4%E7%9A%84%E6%BC%94%E5%8F%98"><span class="toc-text">3.2 永久代到元空间的演变</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-3-%E7%B1%BB%E5%85%83%E6%95%B0%E6%8D%AE%E4%B8%8E-Class-%E5%AF%B9%E8%B1%A1"><span class="toc-text">3.3 类元数据与 Class 对象</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-4-Class-%E6%96%87%E4%BB%B6%E5%B8%B8%E9%87%8F%E6%B1%A0%E4%B8%8E%E8%BF%90%E8%A1%8C%E6%97%B6%E5%B8%B8%E9%87%8F%E6%B1%A0"><span class="toc-text">3.4 Class 文件常量池与运行时常量池</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-5-%E8%BF%90%E8%A1%8C%E6%97%B6%E5%B8%B8%E9%87%8F%E6%B1%A0%E4%B8%8E%E5%AD%97%E7%AC%A6%E4%B8%B2%E5%B8%B8%E9%87%8F%E6%B1%A0%E7%9A%84%E5%8C%BA%E5%88%AB"><span class="toc-text">3.5 运行时常量池与字符串常量池的区别</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-6-%E9%9D%99%E6%80%81%E5%8F%98%E9%87%8F%E3%80%81%E7%BC%96%E8%AF%91%E6%9C%9F%E5%B8%B8%E9%87%8F%E4%B8%8E%E5%B8%B8%E9%87%8F%E6%8A%98%E5%8F%A0"><span class="toc-text">3.6 静态变量、编译期常量与常量折叠</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-7-%E5%85%83%E7%A9%BA%E9%97%B4%E7%AE%A1%E7%90%86%E3%80%81%E7%B1%BB%E5%8D%B8%E8%BD%BD%E4%B8%8E%E5%86%85%E5%AD%98%E6%BA%A2%E5%87%BA"><span class="toc-text">3.7 元空间管理、类卸载与内存溢出</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E4%B8%80%E4%B8%AA%E5%AF%B9%E8%B1%A1%E5%9C%A8%E5%A0%86%E9%87%8C%E9%95%BF%E4%BB%80%E4%B9%88%E6%A0%B7"><span class="toc-text">四、一个对象在堆里长什么样</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#4-1-%E5%AF%B9%E8%B1%A1%E7%9A%84%E4%B8%89%E9%83%A8%E5%88%86"><span class="toc-text">4.1 对象的三部分</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-2-%E4%BB%8E-new-%E8%A1%A8%E8%BE%BE%E5%BC%8F%E5%88%B0%E5%AF%B9%E8%B1%A1%E5%88%9B%E5%BB%BA%E5%AE%8C%E6%88%90"><span class="toc-text">4.2 从 new 表达式到对象创建完成</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-3-%E4%B8%80%E6%AC%A1%E5%AD%97%E8%8A%82%E7%BA%A7%E8%AE%A1%E7%AE%97"><span class="toc-text">4.3 一次字节级计算</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-4-%E5%AF%B9%E8%B1%A1%E6%80%8E%E4%B9%88%E8%A2%AB%E6%89%BE%E5%88%B0"><span class="toc-text">4.4 对象怎么被找到</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E7%BA%BF%E7%A8%8B%E7%A7%81%E6%9C%89%E5%8C%BA%EF%BC%9A%E6%AF%8F%E4%B8%AA%E7%BA%BF%E7%A8%8B%E5%A4%8D%E5%88%B6%E4%B8%80%E5%A5%97%E4%BB%80%E4%B9%88"><span class="toc-text">五、线程私有区：每个线程复制一套什么</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#5-1-%E7%A7%81%E6%9C%89%E7%9A%84%E5%8E%9F%E5%9B%A0%EF%BC%9A%E4%BB%8E%E6%89%A7%E8%A1%8C%E7%8A%B6%E6%80%81%E7%9C%8B"><span class="toc-text">5.1 私有的原因：从执行状态看</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-2-%E7%A8%8B%E5%BA%8F%E8%AE%A1%E6%95%B0%E5%99%A8"><span class="toc-text">5.2 程序计数器</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-3-%E8%99%9A%E6%8B%9F%E6%9C%BA%E6%A0%88"><span class="toc-text">5.3 虚拟机栈</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-4-%E6%9C%AC%E5%9C%B0%E6%96%B9%E6%B3%95%E6%A0%88"><span class="toc-text">5.4 本地方法栈</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-5-%E6%A0%88%E7%9A%84%E5%85%B8%E5%9E%8B%E9%94%99%E8%AF%AF"><span class="toc-text">5.5 栈的典型错误</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E6%A0%88%E5%B8%A7%EF%BC%9A%E4%B8%80%E6%AC%A1%E6%96%B9%E6%B3%95%E8%B0%83%E7%94%A8%E7%9A%84%E5%85%A8%E9%83%A8%E5%AE%B6%E5%BD%93"><span class="toc-text">六、栈帧：一次方法调用的全部家当</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#6-1-%E5%9B%9B%E9%83%A8%E5%88%86%E6%80%BB%E8%A7%88"><span class="toc-text">6.1 四部分总览</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-2-%E5%B1%80%E9%83%A8%E5%8F%98%E9%87%8F%E8%A1%A8"><span class="toc-text">6.2 局部变量表</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-3-%E6%93%8D%E4%BD%9C%E6%95%B0%E6%A0%88"><span class="toc-text">6.3 操作数栈</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-4-%E5%8A%A8%E6%80%81%E9%93%BE%E6%8E%A5%E4%B8%8E%E6%96%B9%E6%B3%95%E5%88%86%E6%B4%BE"><span class="toc-text">6.4 动态链接与方法分派</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-5-%E6%96%B9%E6%B3%95%E8%BF%94%E5%9B%9E%E5%9C%B0%E5%9D%80%E4%B8%8E%E5%BC%82%E5%B8%B8%E8%BF%94%E5%9B%9E"><span class="toc-text">6.5 方法返回地址与异常返回</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%EF%BC%9A%E4%B8%8D%E5%9C%A8%E8%A7%84%E8%8C%83%E9%87%8C%EF%BC%8C%E5%8D%B4%E6%9C%80%E5%AE%B9%E6%98%93%E8%A2%AB%E5%BF%BD%E7%95%A5%E7%9A%84%E4%B8%80%E5%9D%97"><span class="toc-text">七、直接内存：不在规范里，却最容易被忽略的一块</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#7-1-%E5%A0%86%E5%A4%96%E5%86%85%E5%AD%98%E7%9A%84%E7%94%A8%E9%80%94"><span class="toc-text">7.1 堆外内存的用途</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-2-%E4%B8%A4%E6%AC%A1%E6%8B%B7%E8%B4%9D%E4%B8%8E%E4%B8%80%E6%AC%A1%E6%8B%B7%E8%B4%9D"><span class="toc-text">7.2 两次拷贝与一次拷贝</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-3-%E5%88%86%E9%85%8D%E3%80%81%E5%9B%9E%E6%94%B6%E4%B8%8E%E4%B8%8A%E9%99%90"><span class="toc-text">7.3 分配、回收与上限</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-4-JVM-%E8%BF%9B%E7%A8%8B%E5%88%B0%E5%BA%95%E5%8D%A0%E5%A4%9A%E5%B0%91%E5%86%85%E5%AD%98"><span class="toc-text">7.4 JVM 进程到底占多少内存</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AB%E3%80%81%E7%BB%BC%E5%90%88%E5%AE%9E%E4%BE%8B%EF%BC%9A%E4%B8%80%E4%B8%AA-main-%E6%96%B9%E6%B3%95%E7%9A%84%E5%86%85%E5%AD%98%E8%BD%A8%E8%BF%B9"><span class="toc-text">八、综合实例：一个 main 方法的内存轨迹</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#8-1-%E4%BB%A3%E7%A0%81"><span class="toc-text">8.1 代码</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#8-2-%E5%90%AF%E5%8A%A8%EF%BC%9A%E7%B1%BB%E5%8A%A0%E8%BD%BD%E4%B8%8E-main-%E5%85%A5%E6%A0%88"><span class="toc-text">8.2 启动：类加载与 main 入栈</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#8-3-%E6%89%A7%E8%A1%8C%EF%BC%9A%E4%B8%A4%E6%AC%A1-new-%E5%92%8C%E4%B8%80%E6%AC%A1%E8%B0%83%E7%94%A8"><span class="toc-text">8.3 执行：两次 new 和一次调用</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#8-4-%E8%BE%93%E5%87%BA%EF%BC%9A%E5%AD%97%E7%AC%A6%E4%B8%B2%E6%8B%BC%E6%8E%A5%E4%B8%8E%E6%A0%87%E5%87%86%E8%BE%93%E5%87%BA"><span class="toc-text">8.4 输出：字符串拼接与标准输出</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#8-5-%E7%BB%93%E6%9D%9F%EF%BC%9A%E5%AF%B9%E8%B1%A1%E4%BB%80%E4%B9%88%E6%97%B6%E5%80%99%E5%8F%98%E6%88%90%E5%9E%83%E5%9C%BE"><span class="toc-text">8.5 结束：对象什么时候变成垃圾</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#8-6-%E5%BA%94%E7%94%A8%E8%BF%90%E8%A1%8C%E4%B8%AD%E7%9A%84%E5%9B%9B%E7%A7%8D%E5%86%85%E5%AD%98%E6%95%85%E9%9A%9C"><span class="toc-text">8.6 应用运行中的四种内存故障</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B9%9D%E3%80%81%E6%80%BB%E7%BB%93"><span class="toc-text">九、总结</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/2026/12/03/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/" title="JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错"><img src="/img/title-picture/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错"/></a><div class="content"><a class="title" href="/2026/12/03/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/" title="JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错">JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错</a><time datetime="2026-12-03T02:00:00.000Z" title="发表于 2026-12-03 10:00:00">2026-12-03</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/30/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/" title="ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取"><img src="/img/title-picture/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取"/></a><div class="content"><a class="title" href="/2026/11/30/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/" title="ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取">ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取</a><time datetime="2026-11-30T13:00:00.000Z" title="发表于 2026-11-30 21:00:00">2026-11-30</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/25/Java%20%E5%B9%B6%E5%8F%91%EF%BC%9AAQS%20%E5%90%8C%E6%AD%A5%E5%99%A8%E6%A1%86%E6%9E%B6%E5%8E%9F%E7%90%86%E4%B8%8E%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90%EF%BC%88JDK%208%EF%BC%89/" title="Java 并发：AQS 同步器框架原理与源码分析（JDK 8）"><img src="/img/title-picture/Java%20%E5%B9%B6%E5%8F%91%EF%BC%9AAQS%20%E5%90%8C%E6%AD%A5%E5%99%A8%E6%A1%86%E6%9E%B6%E5%8E%9F%E7%90%86%E4%B8%8E%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90%EF%BC%88JDK%208%EF%BC%89.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Java 并发：AQS 同步器框架原理与源码分析（JDK 8）"/></a><div class="content"><a class="title" href="/2026/11/25/Java%20%E5%B9%B6%E5%8F%91%EF%BC%9AAQS%20%E5%90%8C%E6%AD%A5%E5%99%A8%E6%A1%86%E6%9E%B6%E5%8E%9F%E7%90%86%E4%B8%8E%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90%EF%BC%88JDK%208%EF%BC%89/" title="Java 并发：AQS 同步器框架原理与源码分析（JDK 8）">Java 并发：AQS 同步器框架原理与源码分析（JDK 8）</a><time datetime="2026-11-25T15:00:00.000Z" title="发表于 2026-11-25 23:00:00">2026-11-25</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/05/Java%20%E6%82%B2%E8%A7%82%E9%94%81%E4%B8%8E%E4%B9%90%E8%A7%82%E9%94%81%EF%BC%9A%E4%BB%8E%E6%A6%82%E5%BF%B5%E5%88%B0%20synchronized%E3%80%81CAS%20%E7%9A%84%E5%AE%9E%E7%8E%B0%E3%80%81%E4%BC%98%E5%8C%96%E4%B8%8E%E9%80%89%E5%9E%8B/" title="Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型"><img src="/img/title-picture/Java%20%E6%82%B2%E8%A7%82%E9%94%81%E4%B8%8E%E4%B9%90%E8%A7%82%E9%94%81%EF%BC%9A%E4%BB%8E%E6%A6%82%E5%BF%B5%E5%88%B0%20synchronized%E3%80%81CAS%20%E7%9A%84%E5%AE%9E%E7%8E%B0%E3%80%81%E4%BC%98%E5%8C%96%E4%B8%8E%E9%80%89%E5%9E%8B.png" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型"/></a><div class="content"><a class="title" href="/2026/11/05/Java%20%E6%82%B2%E8%A7%82%E9%94%81%E4%B8%8E%E4%B9%90%E8%A7%82%E9%94%81%EF%BC%9A%E4%BB%8E%E6%A6%82%E5%BF%B5%E5%88%B0%20synchronized%E3%80%81CAS%20%E7%9A%84%E5%AE%9E%E7%8E%B0%E3%80%81%E4%BC%98%E5%8C%96%E4%B8%8E%E9%80%89%E5%9E%8B/" title="Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型">Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型</a><time datetime="2026-11-05T15:00:00.000Z" title="发表于 2026-11-05 23:00:00">2026-11-05</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/01/%E5%A4%9A%E7%BA%BF%E7%A8%8B%E4%B8%BA%E4%BB%80%E4%B9%88%E4%BC%9A%E8%AF%BB%E5%88%B0%E6%97%A7%E5%80%BC%EF%BC%9F%E4%BB%8E%20CPU%20%E7%BC%93%E5%AD%98%E3%80%81JMM%20%E5%88%B0%20volatile%20%E7%9A%84%E5%85%A8%E9%93%BE%E8%B7%AF%E6%8B%86%E8%A7%A3/" title="多线程为什么会读到旧值？从 CPU 缓存、JMM 到 volatile 的全链路拆解"><img src="/img/title-picture/%E5%A4%9A%E7%BA%BF%E7%A8%8B%E4%B8%BA%E4%BB%80%E4%B9%88%E4%BC%9A%E8%AF%BB%E5%88%B0%E6%97%A7%E5%80%BC%EF%BC%9F%E4%BB%8E%20CPU%20%E7%BC%93%E5%AD%98%E3%80%81JMM%20%E5%88%B0%20volatile%20%E7%9A%84%E5%85%A8%E9%93%BE%E8%B7%AF%E6%8B%86%E8%A7%A3.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="多线程为什么会读到旧值？从 CPU 缓存、JMM 到 volatile 的全链路拆解"/></a><div class="content"><a class="title" href="/2026/11/01/%E5%A4%9A%E7%BA%BF%E7%A8%8B%E4%B8%BA%E4%BB%80%E4%B9%88%E4%BC%9A%E8%AF%BB%E5%88%B0%E6%97%A7%E5%80%BC%EF%BC%9F%E4%BB%8E%20CPU%20%E7%BC%93%E5%AD%98%E3%80%81JMM%20%E5%88%B0%20volatile%20%E7%9A%84%E5%85%A8%E9%93%BE%E8%B7%AF%E6%8B%86%E8%A7%A3/" title="多线程为什么会读到旧值？从 CPU 缓存、JMM 到 volatile 的全链路拆解">多线程为什么会读到旧值？从 CPU 缓存、JMM 到 volatile 的全链路拆解</a><time datetime="2026-11-01T15:00:00.000Z" title="发表于 2026-11-01 23:00:00">2026-11-01</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2025 - 2026 By 青山木</span><span class="framework-info"><span>框架 </span><a target="_blank" rel="noopener" href="https://hexo.io">Hexo 7.3.0</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly 5.5.4</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.5.4"></script><script src="/js/main.js?v=5.5.4"></script><div class="js-pjax"></div><script>
+(function() {
+  /* 仅在首页标题上方插入头像 */
+  if (window.location.pathname !== '/' && !window.location.pathname.endsWith('/index.html')) return;
+  var siteTitle = document.getElementById('site-title');
+  if (siteTitle) {
+    var avatar = document.createElement('img');
+    avatar.src = '/img/头像.jpg';
+    avatar.alt = 'avatar';
+    avatar.className = 'avatar-img';
+    siteTitle.parentNode.insertBefore(avatar, siteTitle);
+  }
+})();
+</script>
+<script>
+(function() {
+  function initMermaid() {
+    if (window.mermaid) return Promise.resolve();
+    return new Promise(function(resolve, reject) {
+      var script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js';
+      script.onload = function() {
+        mermaid.initialize({
+          startOnLoad: false,
+          // 图表主题固定，避免站点深浅色切换时重新解析整篇文章的所有 Mermaid 图。
+          theme: 'dark',
+          securityLevel: 'loose'
+        });
+        resolve();
+      };
+      script.onerror = reject;
+      document.head.appendChild(script);
+    });
+  }
+
+  // Mermaid 会异步改变文章高度；目录跳转必须等所有图表完成布局后再读取标题位置。
+  window.mermaidReady = Promise.resolve();
+  var renderSequence = 0;
+
+  function waitForStableLayout() {
+    return new Promise(function(resolve) {
+      requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+          // 让 SVG 内的 foreignObject 完成一次实际布局，再刷新 Butterfly 的标题位置缓存。
+          setTimeout(resolve, 50);
+        });
+      });
+    });
+  }
+
+  function showMermaidSource(pre) {
+    pre.hidden = false;
+    pre.style.display = 'block';
+    pre.style.color = '#d32f2f';
+    pre.style.whiteSpace = 'pre-wrap';
+    pre.style.fontSize = '13px';
+  }
+
+  function refreshTocPositions() {
+    // Butterfly 只在 resize 时重新缓存标题坐标。
+    window.dispatchEvent(new Event('resize'));
+    document.dispatchEvent(new CustomEvent('mermaid:rendered'));
+  }
+
+  function renderMermaidDiagrams() {
+    var wraps = document.querySelectorAll('#article-container .mermaid-wrap');
+    if (wraps.length === 0) {
+      window.mermaidReady = Promise.resolve();
+      return window.mermaidReady;
+    }
+
+    var renderTask = initMermaid().then(function() {
+      return Promise.all(Array.prototype.map.call(wraps, function(wrap, index) {
+        var pre = wrap.querySelector('pre.mermaid-src');
+        if (!pre || pre.dataset.rendered === 'true') return Promise.resolve();
+
+        var code = pre.textContent;
+        var id = 'mermaid-' + index + '-' + (++renderSequence);
+        return Promise.resolve().then(function() {
+          return mermaid.render(id, code);
+        }).then(function(result) {
+          pre.dataset.rendered = 'true';
+          pre.style.display = 'none';
+          var div = document.createElement('div');
+          div.innerHTML = result.svg;
+          wrap.insertBefore(div.firstChild, pre.nextSibling);
+        }).catch(function(err) {
+          console.error('[Mermaid] Block #' + index + ' render failed:', err);
+          showMermaidSource(pre);
+        });
+      }));
+    }).then(function() {
+      return waitForStableLayout();
+    }).then(function() {
+      refreshTocPositions();
+    }).catch(function(err) {
+      console.error('[Mermaid] Failed to load mermaid.js:', err);
+      wraps.forEach(function(wrap) {
+        var pre = wrap.querySelector('pre.mermaid-src');
+        if (pre) showMermaidSource(pre);
+      });
+    });
+
+    window.mermaidReady = renderTask;
+    return renderTask;
+  }
+
+  // 页面加载完成后渲染
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', renderMermaidDiagrams);
+  } else {
+    renderMermaidDiagrams();
+  }
+
+  // 拦截目录点击：若图表仍在渲染，等待布局稳定后按实时坐标滚动。
+  // 使用捕获阶段，避免 Butterfly 先按渲染前的坐标启动平滑滚动。
+  var tocNavigationSequence = 0;
+  document.addEventListener('click', function(e) {
+    var link = e.target.closest('#card-toc .toc-link');
+    if (!link) return;
+
+    var href = link.getAttribute('href') || '';
+    var hashIndex = href.indexOf('#');
+    if (hashIndex < 0) return;
+
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    var navigationSequence = ++tocNavigationSequence;
+    var headingId = decodeURI(href.slice(hashIndex + 1));
+
+    (window.mermaidReady || Promise.resolve()).then(function() {
+      return waitForStableLayout();
+    }).then(function() {
+      if (navigationSequence !== tocNavigationSequence) return;
+      var heading = document.getElementById(headingId);
+      if (!heading) return;
+
+      // 使用点击时的实际位置，避免异步 SVG 插入改变标题高度后跳错章节。
+      var top = heading.getBoundingClientRect().top + window.scrollY;
+      if (window.btf && window.btf.scrollToDest) {
+        window.btf.scrollToDest(top, 300);
+      } else {
+        window.scrollTo({ top: top, behavior: 'smooth' });
+      }
+    });
+  }, true);
+
+})();
+</script>
+<script id="canvas_nest" defer="defer" color="107,159,255" opacity="0.6" zIndex="-1" count="99" mobile="false" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-nest.min.js"></script></div></body></html>
