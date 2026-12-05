@@ -223,6 +223,15 @@
     background: #1e1e1e !important;
     border-color: #444 !important;
   }
+  /* 原生锚点跳转（标题 headerlink、带 #id 的 URL）与目录点击保持同一落点。 */
+  #article-container h1,
+  #article-container h2,
+  #article-container h3,
+  #article-container h4,
+  #article-container h5,
+  #article-container h6 {
+    scroll-margin-top: 68px;
+  }
 </style>
 <meta name="generator" content="Hexo 7.3.0"></head><body><div class="bg-animation" id="web_bg" style="background-image: url(/img/%E8%83%8C%E6%99%AF%E5%9B%BE2.webp);"></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/title-picture/docker.png);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">青山木</span></a><a class="nav-page-title" href="/"><span class="site-name">从零部署苍穹外卖：Docker Compose前后端完整指南（含Dockerfile详解）</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"></div></nav><div id="post-info"><h1 class="post-title">从零部署苍穹外卖：Docker Compose前后端完整指南（含Dockerfile详解）</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-04-01T18:12:01.000Z" title="发表于 2026-04-02 02:12:01">2026-04-02</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-05-31T18:18:43.369Z" title="更新于 2026-06-01 02:18:43">2026-06-01</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E5%90%8E%E7%AB%AF%E5%BC%80%E5%8F%91/">后端开发</a></span></div><div class="meta-secondline"></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><blockquote>
 <p><strong>本文概览</strong>：本文从零开始完整演示苍穹外卖项目的云端部署流程，涵盖云服务器购买与配置、Docker环境搭建、Dockerfile编写详解，以及使用Docker Compose一键编排前后端服务的全链路实战</p>
@@ -351,7 +360,7 @@
 <blockquote>
 <p>版权声明：本文为CSDN博主「青山木」的原创文章，遵循CC 4.0 BY-SA版权协议，转载请附上原文出处链接及本声明。<br>原文链接：<a target="_blank" rel="noopener" href="https://blog.csdn.net/LI_124301012/article/details/159738414">https://blog.csdn.net/LI_124301012/article/details/159738414</a></p>
 </blockquote>
-</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://LI-S-H.github.io">青山木</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://li-s-h.github.io/2026/04/02/%E4%BB%8E%E9%9B%B6%E9%83%A8%E7%BD%B2%E8%8B%8D%E7%A9%B9%E5%A4%96%E5%8D%96%EF%BC%9ADocker%20Compose%E5%89%8D%E5%90%8E%E7%AB%AF%E5%AE%8C%E6%95%B4%E6%8C%87%E5%8D%97%EF%BC%88%E5%90%ABDockerfile%E8%AF%A6%E8%A7%A3%EF%BC%89/">https://li-s-h.github.io/2026/04/02/%E4%BB%8E%E9%9B%B6%E9%83%A8%E7%BD%B2%E8%8B%8D%E7%A9%B9%E5%A4%96%E5%8D%96%EF%BC%9ADocker%20Compose%E5%89%8D%E5%90%8E%E7%AB%AF%E5%AE%8C%E6%95%B4%E6%8C%87%E5%8D%97%EF%BC%88%E5%90%ABDockerfile%E8%AF%A6%E8%A7%A3%EF%BC%89/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://LI-S-H.github.io" target="_blank">青山木</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E5%90%8E%E7%AB%AF/">后端</a><a class="post-meta__tags" href="/tags/Docker/">Docker</a><a class="post-meta__tags" href="/tags/Docker-Compose/">Docker Compose</a><a class="post-meta__tags" href="/tags/%E9%83%A8%E7%BD%B2/">部署</a><a class="post-meta__tags" href="/tags/%E8%8B%8D%E7%A9%B9%E5%A4%96%E5%8D%96/">苍穹外卖</a></div><div class="post-share"><div class="social-share" data-image="/img/title-picture/docker.png" data-sites="facebook,x,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related full-width" href="/2026/04/04/MyBatis%E6%95%B4%E5%90%88Spring%E5%85%A8%E6%B5%81%E7%A8%8B%E8%A7%A3%E6%9E%90/" title="MyBatis整合Spring全流程解析"><img class="cover" src="/img/title-picture/mybatis.png" onerror="onerror=null;src='/img/404.jpg'" alt="cover of previous post"><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">MyBatis整合Spring全流程解析</div></div><div class="info-2"><div class="info-item-1">本文深入解析MyBatis与Spring的整合全流程，从原生MyBatis执行流程入手，逐步剖析SqlSessionFactoryBean、MapperScannerConfigurer等核心整合机制，揭示Spring如何接管MyBatis组件的生命周期管理</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/2026/04/04/MyBatis%E6%95%B4%E5%90%88Spring%E5%85%A8%E6%B5%81%E7%A8%8B%E8%A7%A3%E6%9E%90/" title="MyBatis整合Spring全流程解析"><img class="cover" src="/img/title-picture/mybatis.png" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-04-04</div><div class="info-item-2">MyBatis整合Spring全流程解析</div></div><div class="info-2"><div class="info-item-1">本文深入解析MyBatis与Spring的整合全流程，从原生MyBatis执行流程入手，逐步剖析SqlSessionFactoryBean、MapperScannerConfigurer等核心整合机制，揭示Spring如何接管MyBatis组件的生命周期管理</div></div></div></a><a class="pagination-related" href="/2026/04/11/Maven%E5%A4%9A%E6%A8%A1%E5%9D%97%E9%A1%B9%E7%9B%AE%E7%AE%A1%E7%90%86-%E5%9F%BA%E4%BA%8ESpringBoot%E5%8D%95%E4%BD%93%E9%A1%B9%E7%9B%AE%E7%9A%84%E7%BB%A7%E6%89%BF%E4%B8%8E%E8%81%9A%E5%90%88%E5%AE%9E%E6%88%98%E6%8C%87%E5%8D%97/" title="Maven多模块项目管理：基于SpringBoot单体项目的继承与聚合实战指南"><img class="cover" src="/img/title-picture/maven.png" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-04-11</div><div class="info-item-2">Maven多模块项目管理：基于SpringBoot单体项目的继承与聚合实战指南</div></div><div class="info-2"><div class="info-item-1">本文系统讲解Maven在SpringBoot单体项目中的多模块管理机制，深入剖析Maven继承与聚合的核心原理、SpringBoot起步依赖的版本控制策略，并通过完整实战演示多模块项目的构建全过程</div></div></div></a><a class="pagination-related" href="/2026/04/26/Redis%E6%A0%B8%E5%BF%83%E5%AE%9E%E6%88%98%EF%BC%9A%E4%BB%8E%E7%BC%93%E5%AD%98%E8%AE%BE%E8%AE%A1%E5%88%B0%E5%88%86%E5%B8%83%E5%BC%8F%E9%94%81%E7%9A%84%E6%B7%B1%E5%BA%A6%E8%A7%A3%E6%9E%90/" title="Redis核心实战：从缓存设计到分布式锁的深度解析"><img class="cover" src="/img/title-picture/redis.png" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-04-26</div><div class="info-item-2">Redis核心实战：从缓存设计到分布式锁的深度解析</div></div><div class="info-2"><div class="info-item-1">本文从实际场景入手，系统讲解Redis的核心知识，涵盖缓存设计基础（缓存策略、Key设计规范）、缓存击穿/穿透/雪崩三大问题的解决方案，以及秒杀与一人一单等业务场景下的分布式锁实战应用</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/%E5%A4%B4%E5%83%8F.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">青山木</div><div class="author-info-description">正在学习Java后端开发＋智能体开发，希望能与大家多多交流</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">126</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">319</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">9</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/LI-S-H"><i class="fab fa-github"></i><span>Follow Me</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/LI-S-H" target="_blank" title="Github"><i class="fab fa-github" style="color: #24292e;"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">欢迎来到我的博客，记录学习与成长的点滴。</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E4%BA%91%E6%9C%8D%E5%8A%A1%E5%99%A8%E8%B4%AD%E4%B9%B0"><span class="toc-text">一、云服务器购买</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-%E4%BA%91%E6%9C%8D%E5%8A%A1%E5%99%A8%E5%8E%82%E5%AE%B6%E9%80%89%E6%8B%A9"><span class="toc-text">1. 云服务器厂家选择</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-%E4%BA%91%E6%9C%8D%E5%8A%A1%E5%99%A8%E9%85%8D%E7%BD%AE"><span class="toc-text">2.云服务器配置</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-Docker%E5%92%8CDockercompose%E5%AE%89%E8%A3%85"><span class="toc-text">3.Docker和Dockercompose安装</span></a><ol class="toc-child"><li class="toc-item toc-level-4"><a class="toc-link" href="#1-%E8%BF%9C%E7%A8%8B%E5%B7%A5%E5%85%B7%E9%80%89%E6%8B%A9"><span class="toc-text">1.远程工具选择</span></a></li><li class="toc-item toc-level-4"><a class="toc-link" href="#2-%E8%BF%9C%E7%A8%8B%E5%B7%A5%E5%85%B7%E9%85%8D%E7%BD%AE"><span class="toc-text">2. 远程工具配置</span></a></li><li class="toc-item toc-level-4"><a class="toc-link" href="#3-Docker%E5%92%8CDockercompose%E5%AE%89%E8%A3%85-1"><span class="toc-text">3. Docker和Dockercompose安装</span></a></li></ol></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E5%9F%BA%E7%A1%80%E5%87%86%E5%A4%87"><span class="toc-text">二、基础准备</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-%E6%9C%8D%E5%8A%A1%E5%99%A8%E5%87%86%E5%A4%87-%E5%89%8D%E7%AB%AF%E9%87%87%E7%94%A8nginx%E5%8F%8D%E5%90%91%E4%BB%A3%E7%90%86"><span class="toc-text">1. 服务器准备(前端采用nginx反向代理)</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-%E5%89%8D%E7%AB%AF%E5%87%86%E5%A4%87"><span class="toc-text">2. 前端准备</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-%E5%90%8E%E7%AB%AF%E5%87%86%E5%A4%87"><span class="toc-text">3. 后端准备</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-%E6%95%B0%E6%8D%AE%E5%BA%93%E5%87%86%E5%A4%87"><span class="toc-text">4. 数据库准备</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81Dockerfile%E4%BB%A5%E5%8F%8Adockercompose-yml%E6%96%87%E4%BB%B6%E7%BC%96%E5%86%99"><span class="toc-text">三、Dockerfile以及dockercompose.yml文件编写</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-Dockerfile%E7%BC%96%E5%86%99"><span class="toc-text">1. Dockerfile编写</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-docker-compose-yml%E7%BC%96%E5%86%99"><span class="toc-text">2. docker-compose.yml编写</span></a></li></ol></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/2026/12/05/JVM%20%E7%B1%BB%E5%8A%A0%E8%BD%BD%E5%85%A8%E8%A7%A3%EF%BC%9AClass%20%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E3%80%81%E5%8A%A0%E8%BD%BD%E9%93%BE%E6%8E%A5%E5%88%9D%E5%A7%8B%E5%8C%96%E4%B8%8E%E5%8F%8C%E4%BA%B2%E5%A7%94%E6%B4%BE/" title="JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派"><img src="/img/title-picture/JVM%20%E7%B1%BB%E5%8A%A0%E8%BD%BD%E5%85%A8%E8%A7%A3%EF%BC%9AClass%20%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E3%80%81%E5%8A%A0%E8%BD%BD%E9%93%BE%E6%8E%A5%E5%88%9D%E5%A7%8B%E5%8C%96%E4%B8%8E%E5%8F%8C%E4%BA%B2%E5%A7%94%E6%B4%BE.png" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派"/></a><div class="content"><a class="title" href="/2026/12/05/JVM%20%E7%B1%BB%E5%8A%A0%E8%BD%BD%E5%85%A8%E8%A7%A3%EF%BC%9AClass%20%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E3%80%81%E5%8A%A0%E8%BD%BD%E9%93%BE%E6%8E%A5%E5%88%9D%E5%A7%8B%E5%8C%96%E4%B8%8E%E5%8F%8C%E4%BA%B2%E5%A7%94%E6%B4%BE/" title="JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派">JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派</a><time datetime="2026-12-05T02:00:00.000Z" title="发表于 2026-12-05 10:00:00">2026-12-05</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/12/03/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/" title="JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错"><img src="/img/title-picture/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错"/></a><div class="content"><a class="title" href="/2026/12/03/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/" title="JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错">JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错</a><time datetime="2026-12-03T02:00:00.000Z" title="发表于 2026-12-03 10:00:00">2026-12-03</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/30/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/" title="ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取"><img src="/img/title-picture/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取"/></a><div class="content"><a class="title" href="/2026/11/30/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/" title="ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取">ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取</a><time datetime="2026-11-30T13:00:00.000Z" title="发表于 2026-11-30 21:00:00">2026-11-30</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/25/Java%20%E5%B9%B6%E5%8F%91%EF%BC%9AAQS%20%E5%90%8C%E6%AD%A5%E5%99%A8%E6%A1%86%E6%9E%B6%E5%8E%9F%E7%90%86%E4%B8%8E%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90%EF%BC%88JDK%208%EF%BC%89/" title="Java 并发：AQS 同步器框架原理与源码分析（JDK 8）"><img src="/img/title-picture/Java%20%E5%B9%B6%E5%8F%91%EF%BC%9AAQS%20%E5%90%8C%E6%AD%A5%E5%99%A8%E6%A1%86%E6%9E%B6%E5%8E%9F%E7%90%86%E4%B8%8E%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90%EF%BC%88JDK%208%EF%BC%89.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Java 并发：AQS 同步器框架原理与源码分析（JDK 8）"/></a><div class="content"><a class="title" href="/2026/11/25/Java%20%E5%B9%B6%E5%8F%91%EF%BC%9AAQS%20%E5%90%8C%E6%AD%A5%E5%99%A8%E6%A1%86%E6%9E%B6%E5%8E%9F%E7%90%86%E4%B8%8E%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90%EF%BC%88JDK%208%EF%BC%89/" title="Java 并发：AQS 同步器框架原理与源码分析（JDK 8）">Java 并发：AQS 同步器框架原理与源码分析（JDK 8）</a><time datetime="2026-11-25T15:00:00.000Z" title="发表于 2026-11-25 23:00:00">2026-11-25</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/05/Java%20%E6%82%B2%E8%A7%82%E9%94%81%E4%B8%8E%E4%B9%90%E8%A7%82%E9%94%81%EF%BC%9A%E4%BB%8E%E6%A6%82%E5%BF%B5%E5%88%B0%20synchronized%E3%80%81CAS%20%E7%9A%84%E5%AE%9E%E7%8E%B0%E3%80%81%E4%BC%98%E5%8C%96%E4%B8%8E%E9%80%89%E5%9E%8B/" title="Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型"><img src="/img/title-picture/Java%20%E6%82%B2%E8%A7%82%E9%94%81%E4%B8%8E%E4%B9%90%E8%A7%82%E9%94%81%EF%BC%9A%E4%BB%8E%E6%A6%82%E5%BF%B5%E5%88%B0%20synchronized%E3%80%81CAS%20%E7%9A%84%E5%AE%9E%E7%8E%B0%E3%80%81%E4%BC%98%E5%8C%96%E4%B8%8E%E9%80%89%E5%9E%8B.png" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型"/></a><div class="content"><a class="title" href="/2026/11/05/Java%20%E6%82%B2%E8%A7%82%E9%94%81%E4%B8%8E%E4%B9%90%E8%A7%82%E9%94%81%EF%BC%9A%E4%BB%8E%E6%A6%82%E5%BF%B5%E5%88%B0%20synchronized%E3%80%81CAS%20%E7%9A%84%E5%AE%9E%E7%8E%B0%E3%80%81%E4%BC%98%E5%8C%96%E4%B8%8E%E9%80%89%E5%9E%8B/" title="Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型">Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型</a><time datetime="2026-11-05T15:00:00.000Z" title="发表于 2026-11-05 23:00:00">2026-11-05</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2025 - 2026 By 青山木</span><span class="framework-info"><span>框架 </span><a target="_blank" rel="noopener" href="https://hexo.io">Hexo 7.3.0</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly 5.5.4</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.5.4"></script><script src="/js/main.js?v=5.5.4"></script><div class="js-pjax"></div><script>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://LI-S-H.github.io">青山木</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://li-s-h.github.io/2026/04/02/%E4%BB%8E%E9%9B%B6%E9%83%A8%E7%BD%B2%E8%8B%8D%E7%A9%B9%E5%A4%96%E5%8D%96%EF%BC%9ADocker%20Compose%E5%89%8D%E5%90%8E%E7%AB%AF%E5%AE%8C%E6%95%B4%E6%8C%87%E5%8D%97%EF%BC%88%E5%90%ABDockerfile%E8%AF%A6%E8%A7%A3%EF%BC%89/">https://li-s-h.github.io/2026/04/02/%E4%BB%8E%E9%9B%B6%E9%83%A8%E7%BD%B2%E8%8B%8D%E7%A9%B9%E5%A4%96%E5%8D%96%EF%BC%9ADocker%20Compose%E5%89%8D%E5%90%8E%E7%AB%AF%E5%AE%8C%E6%95%B4%E6%8C%87%E5%8D%97%EF%BC%88%E5%90%ABDockerfile%E8%AF%A6%E8%A7%A3%EF%BC%89/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://LI-S-H.github.io" target="_blank">青山木</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E5%90%8E%E7%AB%AF/">后端</a><a class="post-meta__tags" href="/tags/Docker/">Docker</a><a class="post-meta__tags" href="/tags/Docker-Compose/">Docker Compose</a><a class="post-meta__tags" href="/tags/%E9%83%A8%E7%BD%B2/">部署</a><a class="post-meta__tags" href="/tags/%E8%8B%8D%E7%A9%B9%E5%A4%96%E5%8D%96/">苍穹外卖</a></div><div class="post-share"><div class="social-share" data-image="/img/title-picture/docker.png" data-sites="facebook,x,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related full-width" href="/2026/04/04/MyBatis%E6%95%B4%E5%90%88Spring%E5%85%A8%E6%B5%81%E7%A8%8B%E8%A7%A3%E6%9E%90/" title="MyBatis整合Spring全流程解析"><img class="cover" src="/img/title-picture/mybatis.png" onerror="onerror=null;src='/img/404.jpg'" alt="cover of previous post"><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">MyBatis整合Spring全流程解析</div></div><div class="info-2"><div class="info-item-1">本文深入解析MyBatis与Spring的整合全流程，从原生MyBatis执行流程入手，逐步剖析SqlSessionFactoryBean、MapperScannerConfigurer等核心整合机制，揭示Spring如何接管MyBatis组件的生命周期管理</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/2026/04/11/Maven%E5%A4%9A%E6%A8%A1%E5%9D%97%E9%A1%B9%E7%9B%AE%E7%AE%A1%E7%90%86-%E5%9F%BA%E4%BA%8ESpringBoot%E5%8D%95%E4%BD%93%E9%A1%B9%E7%9B%AE%E7%9A%84%E7%BB%A7%E6%89%BF%E4%B8%8E%E8%81%9A%E5%90%88%E5%AE%9E%E6%88%98%E6%8C%87%E5%8D%97/" title="Maven多模块项目管理：基于SpringBoot单体项目的继承与聚合实战指南"><img class="cover" src="/img/title-picture/maven.png" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-04-11</div><div class="info-item-2">Maven多模块项目管理：基于SpringBoot单体项目的继承与聚合实战指南</div></div><div class="info-2"><div class="info-item-1">本文系统讲解Maven在SpringBoot单体项目中的多模块管理机制，深入剖析Maven继承与聚合的核心原理、SpringBoot起步依赖的版本控制策略，并通过完整实战演示多模块项目的构建全过程</div></div></div></a><a class="pagination-related" href="/2026/04/26/Redis%E6%A0%B8%E5%BF%83%E5%AE%9E%E6%88%98%EF%BC%9A%E4%BB%8E%E7%BC%93%E5%AD%98%E8%AE%BE%E8%AE%A1%E5%88%B0%E5%88%86%E5%B8%83%E5%BC%8F%E9%94%81%E7%9A%84%E6%B7%B1%E5%BA%A6%E8%A7%A3%E6%9E%90/" title="Redis核心实战：从缓存设计到分布式锁的深度解析"><img class="cover" src="/img/title-picture/redis.png" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-04-26</div><div class="info-item-2">Redis核心实战：从缓存设计到分布式锁的深度解析</div></div><div class="info-2"><div class="info-item-1">本文从实际场景入手，系统讲解Redis的核心知识，涵盖缓存设计基础（缓存策略、Key设计规范）、缓存击穿/穿透/雪崩三大问题的解决方案，以及秒杀与一人一单等业务场景下的分布式锁实战应用</div></div></div></a><a class="pagination-related" href="/2026/04/04/MyBatis%E6%95%B4%E5%90%88Spring%E5%85%A8%E6%B5%81%E7%A8%8B%E8%A7%A3%E6%9E%90/" title="MyBatis整合Spring全流程解析"><img class="cover" src="/img/title-picture/mybatis.png" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-04-04</div><div class="info-item-2">MyBatis整合Spring全流程解析</div></div><div class="info-2"><div class="info-item-1">本文深入解析MyBatis与Spring的整合全流程，从原生MyBatis执行流程入手，逐步剖析SqlSessionFactoryBean、MapperScannerConfigurer等核心整合机制，揭示Spring如何接管MyBatis组件的生命周期管理</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/%E5%A4%B4%E5%83%8F.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">青山木</div><div class="author-info-description">正在学习Java后端开发＋智能体开发，希望能与大家多多交流</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">126</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">319</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">9</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/LI-S-H"><i class="fab fa-github"></i><span>Follow Me</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/LI-S-H" target="_blank" title="Github"><i class="fab fa-github" style="color: #24292e;"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">欢迎来到我的博客，记录学习与成长的点滴。</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E4%BA%91%E6%9C%8D%E5%8A%A1%E5%99%A8%E8%B4%AD%E4%B9%B0"><span class="toc-text">一、云服务器购买</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-%E4%BA%91%E6%9C%8D%E5%8A%A1%E5%99%A8%E5%8E%82%E5%AE%B6%E9%80%89%E6%8B%A9"><span class="toc-text">1. 云服务器厂家选择</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-%E4%BA%91%E6%9C%8D%E5%8A%A1%E5%99%A8%E9%85%8D%E7%BD%AE"><span class="toc-text">2.云服务器配置</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-Docker%E5%92%8CDockercompose%E5%AE%89%E8%A3%85"><span class="toc-text">3.Docker和Dockercompose安装</span></a><ol class="toc-child"><li class="toc-item toc-level-4"><a class="toc-link" href="#1-%E8%BF%9C%E7%A8%8B%E5%B7%A5%E5%85%B7%E9%80%89%E6%8B%A9"><span class="toc-text">1.远程工具选择</span></a></li><li class="toc-item toc-level-4"><a class="toc-link" href="#2-%E8%BF%9C%E7%A8%8B%E5%B7%A5%E5%85%B7%E9%85%8D%E7%BD%AE"><span class="toc-text">2. 远程工具配置</span></a></li><li class="toc-item toc-level-4"><a class="toc-link" href="#3-Docker%E5%92%8CDockercompose%E5%AE%89%E8%A3%85-1"><span class="toc-text">3. Docker和Dockercompose安装</span></a></li></ol></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E5%9F%BA%E7%A1%80%E5%87%86%E5%A4%87"><span class="toc-text">二、基础准备</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-%E6%9C%8D%E5%8A%A1%E5%99%A8%E5%87%86%E5%A4%87-%E5%89%8D%E7%AB%AF%E9%87%87%E7%94%A8nginx%E5%8F%8D%E5%90%91%E4%BB%A3%E7%90%86"><span class="toc-text">1. 服务器准备(前端采用nginx反向代理)</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-%E5%89%8D%E7%AB%AF%E5%87%86%E5%A4%87"><span class="toc-text">2. 前端准备</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-%E5%90%8E%E7%AB%AF%E5%87%86%E5%A4%87"><span class="toc-text">3. 后端准备</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-%E6%95%B0%E6%8D%AE%E5%BA%93%E5%87%86%E5%A4%87"><span class="toc-text">4. 数据库准备</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81Dockerfile%E4%BB%A5%E5%8F%8Adockercompose-yml%E6%96%87%E4%BB%B6%E7%BC%96%E5%86%99"><span class="toc-text">三、Dockerfile以及dockercompose.yml文件编写</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-Dockerfile%E7%BC%96%E5%86%99"><span class="toc-text">1. Dockerfile编写</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-docker-compose-yml%E7%BC%96%E5%86%99"><span class="toc-text">2. docker-compose.yml编写</span></a></li></ol></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/2026/12/05/JVM%20%E7%B1%BB%E5%8A%A0%E8%BD%BD%E5%85%A8%E8%A7%A3%EF%BC%9AClass%20%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E3%80%81%E5%8A%A0%E8%BD%BD%E9%93%BE%E6%8E%A5%E5%88%9D%E5%A7%8B%E5%8C%96%E4%B8%8E%E5%8F%8C%E4%BA%B2%E5%A7%94%E6%B4%BE/" title="JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派"><img src="/img/title-picture/JVM%20%E7%B1%BB%E5%8A%A0%E8%BD%BD%E5%85%A8%E8%A7%A3%EF%BC%9AClass%20%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E3%80%81%E5%8A%A0%E8%BD%BD%E9%93%BE%E6%8E%A5%E5%88%9D%E5%A7%8B%E5%8C%96%E4%B8%8E%E5%8F%8C%E4%BA%B2%E5%A7%94%E6%B4%BE.png" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派"/></a><div class="content"><a class="title" href="/2026/12/05/JVM%20%E7%B1%BB%E5%8A%A0%E8%BD%BD%E5%85%A8%E8%A7%A3%EF%BC%9AClass%20%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E3%80%81%E5%8A%A0%E8%BD%BD%E9%93%BE%E6%8E%A5%E5%88%9D%E5%A7%8B%E5%8C%96%E4%B8%8E%E5%8F%8C%E4%BA%B2%E5%A7%94%E6%B4%BE/" title="JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派">JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派</a><time datetime="2026-12-05T02:00:00.000Z" title="发表于 2026-12-05 10:00:00">2026-12-05</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/12/03/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/" title="JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错"><img src="/img/title-picture/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错"/></a><div class="content"><a class="title" href="/2026/12/03/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/" title="JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错">JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错</a><time datetime="2026-12-03T02:00:00.000Z" title="发表于 2026-12-03 10:00:00">2026-12-03</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/30/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/" title="ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取"><img src="/img/title-picture/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取"/></a><div class="content"><a class="title" href="/2026/11/30/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/" title="ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取">ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取</a><time datetime="2026-11-30T13:00:00.000Z" title="发表于 2026-11-30 21:00:00">2026-11-30</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/25/Java%20%E5%B9%B6%E5%8F%91%EF%BC%9AAQS%20%E5%90%8C%E6%AD%A5%E5%99%A8%E6%A1%86%E6%9E%B6%E5%8E%9F%E7%90%86%E4%B8%8E%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90%EF%BC%88JDK%208%EF%BC%89/" title="Java 并发：AQS 同步器框架原理与源码分析（JDK 8）"><img src="/img/title-picture/Java%20%E5%B9%B6%E5%8F%91%EF%BC%9AAQS%20%E5%90%8C%E6%AD%A5%E5%99%A8%E6%A1%86%E6%9E%B6%E5%8E%9F%E7%90%86%E4%B8%8E%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90%EF%BC%88JDK%208%EF%BC%89.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Java 并发：AQS 同步器框架原理与源码分析（JDK 8）"/></a><div class="content"><a class="title" href="/2026/11/25/Java%20%E5%B9%B6%E5%8F%91%EF%BC%9AAQS%20%E5%90%8C%E6%AD%A5%E5%99%A8%E6%A1%86%E6%9E%B6%E5%8E%9F%E7%90%86%E4%B8%8E%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90%EF%BC%88JDK%208%EF%BC%89/" title="Java 并发：AQS 同步器框架原理与源码分析（JDK 8）">Java 并发：AQS 同步器框架原理与源码分析（JDK 8）</a><time datetime="2026-11-25T15:00:00.000Z" title="发表于 2026-11-25 23:00:00">2026-11-25</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/05/Java%20%E6%82%B2%E8%A7%82%E9%94%81%E4%B8%8E%E4%B9%90%E8%A7%82%E9%94%81%EF%BC%9A%E4%BB%8E%E6%A6%82%E5%BF%B5%E5%88%B0%20synchronized%E3%80%81CAS%20%E7%9A%84%E5%AE%9E%E7%8E%B0%E3%80%81%E4%BC%98%E5%8C%96%E4%B8%8E%E9%80%89%E5%9E%8B/" title="Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型"><img src="/img/title-picture/Java%20%E6%82%B2%E8%A7%82%E9%94%81%E4%B8%8E%E4%B9%90%E8%A7%82%E9%94%81%EF%BC%9A%E4%BB%8E%E6%A6%82%E5%BF%B5%E5%88%B0%20synchronized%E3%80%81CAS%20%E7%9A%84%E5%AE%9E%E7%8E%B0%E3%80%81%E4%BC%98%E5%8C%96%E4%B8%8E%E9%80%89%E5%9E%8B.png" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型"/></a><div class="content"><a class="title" href="/2026/11/05/Java%20%E6%82%B2%E8%A7%82%E9%94%81%E4%B8%8E%E4%B9%90%E8%A7%82%E9%94%81%EF%BC%9A%E4%BB%8E%E6%A6%82%E5%BF%B5%E5%88%B0%20synchronized%E3%80%81CAS%20%E7%9A%84%E5%AE%9E%E7%8E%B0%E3%80%81%E4%BC%98%E5%8C%96%E4%B8%8E%E9%80%89%E5%9E%8B/" title="Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型">Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型</a><time datetime="2026-11-05T15:00:00.000Z" title="发表于 2026-11-05 23:00:00">2026-11-05</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2025 - 2026 By 青山木</span><span class="framework-info"><span>框架 </span><a target="_blank" rel="noopener" href="https://hexo.io">Hexo 7.3.0</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly 5.5.4</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.5.4"></script><script src="/js/main.js?v=5.5.4"></script><div class="js-pjax"></div><script>
 (function() {
   /* 仅在首页标题上方插入头像 */
   if (window.location.pathname !== '/' && !window.location.pathname.endsWith('/index.html')) return;
@@ -367,6 +376,17 @@
 </script>
 <script>
 (function() {
+  // 目录同步参数：150ms 观察器防抖 + 主题 resize 监听 200ms 节流，
+  // 260ms 后再重算高亮；68px = 导航栏 60px + 8px 间距。
+  var TOC_RESIZE_DEBOUNCE = 150;
+  var TOC_SYNC_DELAY = 260;
+  var TOC_NAV_GAP = 8;
+  var MERMAID_WAIT_TIMEOUT = 3000;
+  var IMAGE_WAIT_TIMEOUT = 1200;
+  var TOC_FOLLOW_TIMEOUT = 5000;
+  // 点击目录后的目标标题；图片继续加载导致布局变化时用它重新对齐。
+  var tocPendingTarget = null;
+
   function initMermaid() {
     if (window.mermaid) return Promise.resolve();
     return new Promise(function(resolve, reject) {
@@ -401,6 +421,53 @@
     });
   }
 
+  // Mermaid CDN 或 render 卡住时不能无限等待，超时后按当前实时坐标跳转。
+  function waitForMermaid() {
+    var ready = window.mermaidReady || Promise.resolve();
+    return Promise.race([
+      ready,
+      new Promise(function(resolve) {
+        setTimeout(resolve, MERMAID_WAIT_TIMEOUT);
+      })
+    ]).catch(function() {});
+  }
+
+  // 等待目标标题上方尚未加载完成的图片，避免点击后图片撑开导致落点漂移。
+  function waitForImagesAbove(heading, timeout) {
+    var headingTop = heading.getBoundingClientRect().top + window.scrollY;
+    var pending = Array.prototype.filter.call(
+      document.querySelectorAll('#article-container img'),
+      function(img) {
+        return !(img.complete && img.naturalHeight > 0) &&
+          (img.getBoundingClientRect().top + window.scrollY) < headingTop;
+      }
+    );
+    if (pending.length === 0) return Promise.resolve();
+
+    return new Promise(function(resolve) {
+      var finished = false;
+      var remaining = pending.length;
+      var timer = setTimeout(done, timeout);
+
+      function done() {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        resolve();
+      }
+
+      pending.forEach(function(img) {
+        function onDone() {
+          img.removeEventListener('load', onDone);
+          img.removeEventListener('error', onDone);
+          if (--remaining === 0) done();
+        }
+        img.addEventListener('load', onDone);
+        img.addEventListener('error', onDone);
+      });
+    });
+  }
+
   function showMermaidSource(pre) {
     pre.hidden = false;
     pre.style.display = 'block';
@@ -409,10 +476,108 @@
     pre.style.fontSize = '13px';
   }
 
+  // Butterfly 只在 resize 时重新缓存标题坐标。图片、字体、图表等异步内容
+  // 加载后会改变正文高度，缓存不刷新就会导致右侧目录高亮与正文标题错位。
+  var tocSyncTimer = 0;
   function refreshTocPositions() {
-    // Butterfly 只在 resize 时重新缓存标题坐标。
+    // 触发主题重新缓存标题坐标（其 resize 监听带 200ms 节流）。
     window.dispatchEvent(new Event('resize'));
-    document.dispatchEvent(new CustomEvent('mermaid:rendered'));
+    // 不补发合成 scroll：主题的 scroll 监听会把“静止时的合成事件”误判为
+    // 向上滚动，导致固定导航栏突然滑出。这里直接按实时坐标更新高亮。
+    clearTimeout(tocSyncTimer);
+    tocSyncTimer = setTimeout(function() {
+      syncTocActive();
+      followPendingTocTarget();
+    }, TOC_SYNC_DELAY);
+  }
+
+  // 滚动到标题位置，统一预留固定导航栏高度。
+  function alignToHeading(heading) {
+    var top = heading.getBoundingClientRect().top + window.scrollY;
+    var nav = document.getElementById('nav');
+    var navHeight = nav ? nav.offsetHeight : 0;
+    var targetTop = Math.max(top - navHeight - TOC_NAV_GAP, 0);
+    if ('scrollBehavior' in document.documentElement.style) {
+      window.scrollTo({ top: targetTop, behavior: 'smooth' });
+    } else {
+      window.scrollTo(0, targetTop);
+    }
+  }
+
+  // 点击目录后图片继续加载会让目标标题移位；在短时间内布局变化后重新对齐。
+  function followPendingTocTarget() {
+    if (!tocPendingTarget) return;
+    if (Date.now() > tocPendingTarget.expires) {
+      tocPendingTarget = null;
+      return;
+    }
+    var heading = document.getElementById(tocPendingTarget.id);
+    if (!heading) {
+      tocPendingTarget = null;
+      return;
+    }
+    alignToHeading(heading);
+  }
+
+  // 按主题 findHeadPosition 的规则更新右侧高亮，但不触发 header 的滚动方向判断。
+  function syncTocActive() {
+    var tocContent = document.querySelector('#card-toc .toc-content');
+    var article = document.getElementById('article-container');
+    if (!tocContent || !article) return;
+
+    var links = tocContent.querySelectorAll('.toc-link');
+    var headings = article.querySelectorAll('h1,h2,h3,h4,h5,h6');
+    if (links.length === 0 || headings.length === 0) return;
+
+    var current = -1;
+    var scrollTop = window.scrollY || document.documentElement.scrollTop;
+    if (scrollTop !== 0) {
+      for (var i = 0; i < headings.length; i++) {
+        var top = headings[i].getBoundingClientRect().top + scrollTop;
+        if (scrollTop > top - 80) {
+          current = i;
+        } else {
+          break;
+        }
+      }
+    }
+
+    tocContent.querySelectorAll('.active').forEach(function(el) {
+      el.classList.remove('active');
+    });
+    if (current < 0 || !links[current]) return;
+
+    var active = links[current];
+    active.classList.add('active');
+    if (!tocContent.classList.contains('is-expand')) {
+      var parent = active.parentNode;
+      while (parent && !parent.matches('.toc')) {
+        if (parent.matches('li')) parent.classList.add('active');
+        parent = parent.parentNode;
+      }
+    }
+  }
+
+  // 监听正文高度变化（图片加载、字体替换、Mermaid 插入等），刷新目录坐标。
+  var articleContainer = document.getElementById('article-container');
+  if (articleContainer && document.getElementById('card-toc')) {
+    if (window.ResizeObserver) {
+      var lastArticleHeight = articleContainer.offsetHeight;
+      var resizeDebounceTimer = 0;
+      new ResizeObserver(function() {
+        clearTimeout(resizeDebounceTimer);
+        resizeDebounceTimer = setTimeout(function() {
+          var height = articleContainer.offsetHeight;
+          // 高度没有实质变化时不重复刷新，避免 resize 与观察器互相触发。
+          if (Math.abs(height - lastArticleHeight) < 2) return;
+          lastArticleHeight = height;
+          refreshTocPositions();
+        }, TOC_RESIZE_DEBOUNCE);
+      }).observe(articleContainer);
+    } else {
+      // 旧浏览器没有 ResizeObserver，至少等页面资源全部加载后刷新一次。
+      window.addEventListener('load', refreshTocPositions);
+    }
   }
 
   function renderMermaidDiagrams() {
@@ -468,6 +633,28 @@
   // 拦截目录点击：若图表仍在渲染，等待布局稳定后按实时坐标滚动。
   // 使用捕获阶段，避免 Butterfly 先按渲染前的坐标启动平滑滚动。
   var tocNavigationSequence = 0;
+
+  // 用户主动操作时取消等待中的目录跳转，避免稍后抢走滚动位置。
+  ['wheel', 'touchstart', 'mousedown', 'keydown'].forEach(function(type) {
+    window.addEventListener(type, function() {
+      tocNavigationSequence++;
+      tocPendingTarget = null;
+    }, { passive: true, capture: true });
+  });
+
+  // 目录跳转的平滑滚动结束后补一次高亮同步：主题的 scroll 监听带 100ms 节流，
+  // 最后一次滚动事件可能来不及执行，高亮会停在上一节。
+  var navScrollTimer = 0;
+  window.addEventListener('scroll', function() {
+    if (!tocPendingTarget) return;
+    if (Date.now() > tocPendingTarget.expires) {
+      tocPendingTarget = null;
+      return;
+    }
+    clearTimeout(navScrollTimer);
+    navScrollTimer = setTimeout(syncTocActive, 120);
+  }, { passive: true });
+
   document.addEventListener('click', function(e) {
     var link = e.target.closest('#card-toc .toc-link');
     if (!link) return;
@@ -479,22 +666,39 @@
     e.preventDefault();
     e.stopImmediatePropagation();
     var navigationSequence = ++tocNavigationSequence;
-    var headingId = decodeURI(href.slice(hashIndex + 1));
+    var rawHeadingId = href.slice(hashIndex + 1);
+    var headingId;
+    try {
+      headingId = decodeURI(rawHeadingId);
+    } catch (err) {
+      // 标题 ID 含无法解码的字符时按原样查找，避免点击直接失效。
+      headingId = rawHeadingId;
+    }
 
-    (window.mermaidReady || Promise.resolve()).then(function() {
+    // 移动端目录是弹层：主题的关闭逻辑在被 stopImmediatePropagation 挡住后
+    // 不会执行，这里补回，否则跳转后弹层仍盖住正文。
+    if (window.innerWidth < 900) {
+      var cardToc = document.getElementById('card-toc');
+      if (cardToc) cardToc.classList.remove('open');
+    }
+
+    waitForMermaid().then(function() {
       return waitForStableLayout();
     }).then(function() {
-      if (navigationSequence !== tocNavigationSequence) return;
       var heading = document.getElementById(headingId);
-      if (!heading) return;
+      if (!heading) return null;
+      return waitForImagesAbove(heading, IMAGE_WAIT_TIMEOUT).then(function() {
+        return heading;
+      });
+    }).then(function(heading) {
+      if (!heading || navigationSequence !== tocNavigationSequence) return;
 
-      // 使用点击时的实际位置，避免异步 SVG 插入改变标题高度后跳错章节。
-      var top = heading.getBoundingClientRect().top + window.scrollY;
-      if (window.btf && window.btf.scrollToDest) {
-        window.btf.scrollToDest(top, 300);
-      } else {
-        window.scrollTo({ top: top, behavior: 'smooth' });
-      }
+      // 记录目标并在短时间窗口内跟随布局变化，避免图片加载后标题移位。
+      tocPendingTarget = {
+        id: headingId,
+        expires: Date.now() + TOC_FOLLOW_TIMEOUT
+      };
+      alignToHeading(heading);
     });
   }, true);
 

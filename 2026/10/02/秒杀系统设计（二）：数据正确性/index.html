@@ -232,6 +232,15 @@
     background: #1e1e1e !important;
     border-color: #444 !important;
   }
+  /* 原生锚点跳转（标题 headerlink、带 #id 的 URL）与目录点击保持同一落点。 */
+  #article-container h1,
+  #article-container h2,
+  #article-container h3,
+  #article-container h4,
+  #article-container h5,
+  #article-container h6 {
+    scroll-margin-top: 68px;
+  }
 </style>
 <meta name="generator" content="Hexo 7.3.0"></head><body><div class="bg-animation" id="web_bg" style="background-image: url(/img/%E8%83%8C%E6%99%AF%E5%9B%BE2.webp);"></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/title-picture/%E7%A7%92%E6%9D%80%E8%AE%BE%E8%AE%A1%E4%BA%8C.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">青山木</span></a><a class="nav-page-title" href="/"><span class="site-name">秒杀系统设计（二）：数据正确性——防超卖、分布式锁与一人一单</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"></div></nav><div id="post-info"><h1 class="post-title">秒杀系统设计（二）：数据正确性——防超卖、分布式锁与一人一单</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-10-02T02:00:00.000Z" title="发表于 2026-10-02 10:00:00">2026-10-02</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-10-01T12:40:47.816Z" title="更新于 2026-10-01 20:40:47">2026-10-01</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E5%90%8E%E7%AB%AF%E5%BC%80%E5%8F%91/">后端开发</a></span></div><div class="meta-secondline"></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><blockquote>
 <p><strong>【系列说明】</strong> 本文是《秒杀系统设计》系列的第 2 篇，共 3 篇。系列主线只有一句话：<strong>秒杀的本质是漏斗，不是堆机器</strong>。</p>
@@ -886,6 +895,17 @@
 </script>
 <script>
 (function() {
+  // 目录同步参数：150ms 观察器防抖 + 主题 resize 监听 200ms 节流，
+  // 260ms 后再重算高亮；68px = 导航栏 60px + 8px 间距。
+  var TOC_RESIZE_DEBOUNCE = 150;
+  var TOC_SYNC_DELAY = 260;
+  var TOC_NAV_GAP = 8;
+  var MERMAID_WAIT_TIMEOUT = 3000;
+  var IMAGE_WAIT_TIMEOUT = 1200;
+  var TOC_FOLLOW_TIMEOUT = 5000;
+  // 点击目录后的目标标题；图片继续加载导致布局变化时用它重新对齐。
+  var tocPendingTarget = null;
+
   function initMermaid() {
     if (window.mermaid) return Promise.resolve();
     return new Promise(function(resolve, reject) {
@@ -920,6 +940,53 @@
     });
   }
 
+  // Mermaid CDN 或 render 卡住时不能无限等待，超时后按当前实时坐标跳转。
+  function waitForMermaid() {
+    var ready = window.mermaidReady || Promise.resolve();
+    return Promise.race([
+      ready,
+      new Promise(function(resolve) {
+        setTimeout(resolve, MERMAID_WAIT_TIMEOUT);
+      })
+    ]).catch(function() {});
+  }
+
+  // 等待目标标题上方尚未加载完成的图片，避免点击后图片撑开导致落点漂移。
+  function waitForImagesAbove(heading, timeout) {
+    var headingTop = heading.getBoundingClientRect().top + window.scrollY;
+    var pending = Array.prototype.filter.call(
+      document.querySelectorAll('#article-container img'),
+      function(img) {
+        return !(img.complete && img.naturalHeight > 0) &&
+          (img.getBoundingClientRect().top + window.scrollY) < headingTop;
+      }
+    );
+    if (pending.length === 0) return Promise.resolve();
+
+    return new Promise(function(resolve) {
+      var finished = false;
+      var remaining = pending.length;
+      var timer = setTimeout(done, timeout);
+
+      function done() {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        resolve();
+      }
+
+      pending.forEach(function(img) {
+        function onDone() {
+          img.removeEventListener('load', onDone);
+          img.removeEventListener('error', onDone);
+          if (--remaining === 0) done();
+        }
+        img.addEventListener('load', onDone);
+        img.addEventListener('error', onDone);
+      });
+    });
+  }
+
   function showMermaidSource(pre) {
     pre.hidden = false;
     pre.style.display = 'block';
@@ -928,10 +995,108 @@
     pre.style.fontSize = '13px';
   }
 
+  // Butterfly 只在 resize 时重新缓存标题坐标。图片、字体、图表等异步内容
+  // 加载后会改变正文高度，缓存不刷新就会导致右侧目录高亮与正文标题错位。
+  var tocSyncTimer = 0;
   function refreshTocPositions() {
-    // Butterfly 只在 resize 时重新缓存标题坐标。
+    // 触发主题重新缓存标题坐标（其 resize 监听带 200ms 节流）。
     window.dispatchEvent(new Event('resize'));
-    document.dispatchEvent(new CustomEvent('mermaid:rendered'));
+    // 不补发合成 scroll：主题的 scroll 监听会把“静止时的合成事件”误判为
+    // 向上滚动，导致固定导航栏突然滑出。这里直接按实时坐标更新高亮。
+    clearTimeout(tocSyncTimer);
+    tocSyncTimer = setTimeout(function() {
+      syncTocActive();
+      followPendingTocTarget();
+    }, TOC_SYNC_DELAY);
+  }
+
+  // 滚动到标题位置，统一预留固定导航栏高度。
+  function alignToHeading(heading) {
+    var top = heading.getBoundingClientRect().top + window.scrollY;
+    var nav = document.getElementById('nav');
+    var navHeight = nav ? nav.offsetHeight : 0;
+    var targetTop = Math.max(top - navHeight - TOC_NAV_GAP, 0);
+    if ('scrollBehavior' in document.documentElement.style) {
+      window.scrollTo({ top: targetTop, behavior: 'smooth' });
+    } else {
+      window.scrollTo(0, targetTop);
+    }
+  }
+
+  // 点击目录后图片继续加载会让目标标题移位；在短时间内布局变化后重新对齐。
+  function followPendingTocTarget() {
+    if (!tocPendingTarget) return;
+    if (Date.now() > tocPendingTarget.expires) {
+      tocPendingTarget = null;
+      return;
+    }
+    var heading = document.getElementById(tocPendingTarget.id);
+    if (!heading) {
+      tocPendingTarget = null;
+      return;
+    }
+    alignToHeading(heading);
+  }
+
+  // 按主题 findHeadPosition 的规则更新右侧高亮，但不触发 header 的滚动方向判断。
+  function syncTocActive() {
+    var tocContent = document.querySelector('#card-toc .toc-content');
+    var article = document.getElementById('article-container');
+    if (!tocContent || !article) return;
+
+    var links = tocContent.querySelectorAll('.toc-link');
+    var headings = article.querySelectorAll('h1,h2,h3,h4,h5,h6');
+    if (links.length === 0 || headings.length === 0) return;
+
+    var current = -1;
+    var scrollTop = window.scrollY || document.documentElement.scrollTop;
+    if (scrollTop !== 0) {
+      for (var i = 0; i < headings.length; i++) {
+        var top = headings[i].getBoundingClientRect().top + scrollTop;
+        if (scrollTop > top - 80) {
+          current = i;
+        } else {
+          break;
+        }
+      }
+    }
+
+    tocContent.querySelectorAll('.active').forEach(function(el) {
+      el.classList.remove('active');
+    });
+    if (current < 0 || !links[current]) return;
+
+    var active = links[current];
+    active.classList.add('active');
+    if (!tocContent.classList.contains('is-expand')) {
+      var parent = active.parentNode;
+      while (parent && !parent.matches('.toc')) {
+        if (parent.matches('li')) parent.classList.add('active');
+        parent = parent.parentNode;
+      }
+    }
+  }
+
+  // 监听正文高度变化（图片加载、字体替换、Mermaid 插入等），刷新目录坐标。
+  var articleContainer = document.getElementById('article-container');
+  if (articleContainer && document.getElementById('card-toc')) {
+    if (window.ResizeObserver) {
+      var lastArticleHeight = articleContainer.offsetHeight;
+      var resizeDebounceTimer = 0;
+      new ResizeObserver(function() {
+        clearTimeout(resizeDebounceTimer);
+        resizeDebounceTimer = setTimeout(function() {
+          var height = articleContainer.offsetHeight;
+          // 高度没有实质变化时不重复刷新，避免 resize 与观察器互相触发。
+          if (Math.abs(height - lastArticleHeight) < 2) return;
+          lastArticleHeight = height;
+          refreshTocPositions();
+        }, TOC_RESIZE_DEBOUNCE);
+      }).observe(articleContainer);
+    } else {
+      // 旧浏览器没有 ResizeObserver，至少等页面资源全部加载后刷新一次。
+      window.addEventListener('load', refreshTocPositions);
+    }
   }
 
   function renderMermaidDiagrams() {
@@ -987,6 +1152,28 @@
   // 拦截目录点击：若图表仍在渲染，等待布局稳定后按实时坐标滚动。
   // 使用捕获阶段，避免 Butterfly 先按渲染前的坐标启动平滑滚动。
   var tocNavigationSequence = 0;
+
+  // 用户主动操作时取消等待中的目录跳转，避免稍后抢走滚动位置。
+  ['wheel', 'touchstart', 'mousedown', 'keydown'].forEach(function(type) {
+    window.addEventListener(type, function() {
+      tocNavigationSequence++;
+      tocPendingTarget = null;
+    }, { passive: true, capture: true });
+  });
+
+  // 目录跳转的平滑滚动结束后补一次高亮同步：主题的 scroll 监听带 100ms 节流，
+  // 最后一次滚动事件可能来不及执行，高亮会停在上一节。
+  var navScrollTimer = 0;
+  window.addEventListener('scroll', function() {
+    if (!tocPendingTarget) return;
+    if (Date.now() > tocPendingTarget.expires) {
+      tocPendingTarget = null;
+      return;
+    }
+    clearTimeout(navScrollTimer);
+    navScrollTimer = setTimeout(syncTocActive, 120);
+  }, { passive: true });
+
   document.addEventListener('click', function(e) {
     var link = e.target.closest('#card-toc .toc-link');
     if (!link) return;
@@ -998,22 +1185,39 @@
     e.preventDefault();
     e.stopImmediatePropagation();
     var navigationSequence = ++tocNavigationSequence;
-    var headingId = decodeURI(href.slice(hashIndex + 1));
+    var rawHeadingId = href.slice(hashIndex + 1);
+    var headingId;
+    try {
+      headingId = decodeURI(rawHeadingId);
+    } catch (err) {
+      // 标题 ID 含无法解码的字符时按原样查找，避免点击直接失效。
+      headingId = rawHeadingId;
+    }
 
-    (window.mermaidReady || Promise.resolve()).then(function() {
+    // 移动端目录是弹层：主题的关闭逻辑在被 stopImmediatePropagation 挡住后
+    // 不会执行，这里补回，否则跳转后弹层仍盖住正文。
+    if (window.innerWidth < 900) {
+      var cardToc = document.getElementById('card-toc');
+      if (cardToc) cardToc.classList.remove('open');
+    }
+
+    waitForMermaid().then(function() {
       return waitForStableLayout();
     }).then(function() {
-      if (navigationSequence !== tocNavigationSequence) return;
       var heading = document.getElementById(headingId);
-      if (!heading) return;
+      if (!heading) return null;
+      return waitForImagesAbove(heading, IMAGE_WAIT_TIMEOUT).then(function() {
+        return heading;
+      });
+    }).then(function(heading) {
+      if (!heading || navigationSequence !== tocNavigationSequence) return;
 
-      // 使用点击时的实际位置，避免异步 SVG 插入改变标题高度后跳错章节。
-      var top = heading.getBoundingClientRect().top + window.scrollY;
-      if (window.btf && window.btf.scrollToDest) {
-        window.btf.scrollToDest(top, 300);
-      } else {
-        window.scrollTo({ top: top, behavior: 'smooth' });
-      }
+      // 记录目标并在短时间窗口内跟随布局变化，避免图片加载后标题移位。
+      tocPendingTarget = {
+        id: headingId,
+        expires: Date.now() + TOC_FOLLOW_TIMEOUT
+      };
+      alignToHeading(heading);
     });
   }, true);
 
