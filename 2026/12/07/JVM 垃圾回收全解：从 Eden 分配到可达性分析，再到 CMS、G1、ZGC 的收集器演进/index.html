@@ -1,0 +1,1251 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="dark"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>JVM 垃圾回收全解：从 Eden 分配到可达性分析，再到 CMS、G1、ZGC 的收集器演进 | 青山木</title><meta name="author" content="青山木"><meta name="copyright" content="青山木"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#0d1117"><meta name="description" content="从一个服务隔一会儿卡顿一下、GC 日志对应 Full GC 记录的现象出发，拆解 JVM 垃圾回收的完整决策链：对象怎么分配（Eden、Survivor、大对象直入老年代）、什么时候算死（可达性分析与 GC Roots）、死了怎么清（三种算法）、由谁来清（Serial、ParNew、Parallel、CMS、G1、ZGC 的收集器演进），漏标与 SATB、ZGC 染色指针与并发转移等细节一并讲透。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="JVM 垃圾回收全解：从 Eden 分配到可达性分析，再到 CMS、G1、ZGC 的收集器演进">
+<meta property="og:url" content="https://li-s-h.github.io/2026/12/07/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/index.html">
+<meta property="og:site_name" content="青山木">
+<meta property="og:description" content="从一个服务隔一会儿卡顿一下、GC 日志对应 Full GC 记录的现象出发，拆解 JVM 垃圾回收的完整决策链：对象怎么分配（Eden、Survivor、大对象直入老年代）、什么时候算死（可达性分析与 GC Roots）、死了怎么清（三种算法）、由谁来清（Serial、ParNew、Parallel、CMS、G1、ZGC 的收集器演进），漏标与 SATB、ZGC 染色指针与并发转移等细节一并讲透。">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://li-s-h.github.io/img/title-picture/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B.jpg">
+<meta property="article:published_time" content="2026-12-07T02:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-07T11:09:17.894Z">
+<meta property="article:author" content="青山木">
+<meta property="article:tag" content="Java">
+<meta property="article:tag" content="JVM">
+<meta property="article:tag" content="垃圾回收">
+<meta property="article:tag" content="CMS">
+<meta property="article:tag" content="G1">
+<meta property="article:tag" content="ZGC">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://li-s-h.github.io/img/title-picture/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B.jpg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "JVM 垃圾回收全解：从 Eden 分配到可达性分析，再到 CMS、G1、ZGC 的收集器演进",
+  "url": "https://li-s-h.github.io/2026/12/07/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/",
+  "image": "https://li-s-h.github.io/img/title-picture/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B.jpg",
+  "datePublished": "2026-12-07T02:00:00.000Z",
+  "dateModified": "2026-12-07T11:09:17.894Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "青山木",
+      "url": "https://LI-S-H.github.io"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/%E5%A4%B4%E5%83%8F.jpg"><link rel="canonical" href="https://li-s-h.github.io/2026/12/07/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="stylesheet" href="/css/index.css?v=5.5.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.1.0/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0d1117')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', 'ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          theme === 'dark' ? activateDarkMode() : theme === 'light' ? activateLightMode() : null
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: undefined,
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":false,"highlightFullpage":false,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: false,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'JVM 垃圾回收全解：从 Eden 分配到可达性分析，再到 CMS、G1、ZGC 的收集器演进',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><style>
+  #site-title { font-size: 1.76em !important; }
+  #subtitle { font-size: 0.88em !important; }
+
+  /* 卡片悬停放大 + 辉光 */
+  #recent-posts .recent-post-item {
+    transition: transform .3s ease, box-shadow .3s ease, border-color .3s ease;
+  }
+  #recent-posts .recent-post-item:hover {
+    transform: scale(1.025) !important;
+    border-color: rgba(107,159,255,0.5) !important;
+    box-shadow: 0 0 0 1px rgba(107,159,255,0.15),
+                0 0 45px rgba(107,159,255,0.12),
+                0 8px 30px rgba(0,0,0,0.4) !important;
+  }
+
+  /* 首页标题上方头像 */
+  #site-info .avatar-img {
+    display: block;
+    width: 144px;
+    height: 144px;
+    border-radius: 50%;
+    margin: 0 auto 20px;
+    border: 3px solid rgba(107,159,255,0.6);
+    box-shadow: 0 0 30px rgba(107,159,255,0.35),
+                0 0 60px rgba(107,159,255,0.15),
+                0 4px 20px rgba(0,0,0,0.25);
+    object-fit: cover;
+    transition: box-shadow .4s ease, border-color .4s ease;
+  }
+  #site-info .avatar-img:hover {
+    border-color: rgba(107,159,255,0.9);
+    box-shadow: 0 0 40px rgba(107,159,255,0.5),
+                0 0 80px rgba(107,159,255,0.25),
+                0 4px 20px rgba(0,0,0,0.25);
+  }
+
+  /* Mermaid 图表容器样式 */
+  .mermaid-wrap {
+    position: relative;
+    /* 图表固定使用深色画布，主题切换无需销毁并重绘所有 SVG。 */
+    background: #1e1e1e !important;
+    padding: 12px !important;
+    border-radius: 8px !important;
+    border: 1px solid #444 !important;
+    text-align: center;
+    margin: 0 0 20px 0;
+    overflow-x: auto;
+  }
+  .mermaid-wrap > svg {
+    max-width: 100%;
+    height: auto;
+    display: block;
+    margin: 0 auto;
+  }
+  /* 深色图表画布在两种站点主题下保持一致，避免切换时重排。 */
+  [data-theme="dark"] .mermaid-wrap {
+    background: #1e1e1e !important;
+    border-color: #444 !important;
+  }
+  /* 原生锚点跳转（标题 headerlink、带 #id 的 URL）与目录点击保持同一落点。 */
+  #article-container h1,
+  #article-container h2,
+  #article-container h3,
+  #article-container h4,
+  #article-container h5,
+  #article-container h6 {
+    scroll-margin-top: 68px;
+  }
+</style>
+<meta name="generator" content="Hexo 7.3.0"></head><body><div class="bg-animation" id="web_bg" style="background-image: url(/img/%E8%83%8C%E6%99%AF%E5%9B%BE2.webp);"></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/title-picture/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">青山木</span></a><a class="nav-page-title" href="/"><span class="site-name">JVM 垃圾回收全解：从 Eden 分配到可达性分析，再到 CMS、G1、ZGC 的收集器演进</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"></div></nav><div id="post-info"><h1 class="post-title">JVM 垃圾回收全解：从 Eden 分配到可达性分析，再到 CMS、G1、ZGC 的收集器演进</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-12-07T02:00:00.000Z" title="发表于 2026-12-07 10:00:00">2026-12-07</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-12-07T11:09:17.894Z" title="更新于 2026-12-07 19:09:17">2026-12-07</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/Java/">Java</a></span></div><div class="meta-secondline"></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><p><strong>【版本说明】</strong> 本文以 JDK 8 + 64 位 HotSpot 为基线。收集器部分覆盖到 JDK 21 &#x2F; 23 的默认状态，涉及 JDK 7 &#x2F; 9 &#x2F; 11 &#x2F; 12 &#x2F; 14 &#x2F; 15 &#x2F; 18 &#x2F; 21 &#x2F; 23 的变化单独标注。收集器的阶段划分以官方文档口径为准，G1 记忆集、ZGC 转发表位布局等实现细节不展开。</p>
+<p>一个服务跑得好好的，隔一会儿却突然卡顿几百毫秒；翻 GC 日志，卡顿往往正好对应一条 <code>Full GC</code> 记录。多数人对 GC 的印象也就停在这里：它像后台一个默默打扫的清洁工，平时看不见，偶尔出手还会把整个程序暂停一下。真要追问它是怎么打扫的，问题很快就会露怯：Eden 放不下时 JVM 第一步做什么？一个对象要熬过几次 GC 才能进老年代？</p>
+<p>问题不在「不知道 GC」，而在把 GC 当成一个黑盒动作。本文顺着对象真实的经历把这条链拆开：先看它分配在哪（新生代、老年代、Eden、Survivor），再看什么时候算死（引用计数、可达性分析），然后是怎么清（三种算法），最后是各收集器的具体清理逻辑（Serial、ParNew、Parallel、CMS、G1、ZGC）。Shenandoah 放到第 12 章简单交代。</p>
+<p><strong>阅读路线</strong>：全文按「分配 → 判死 → 清理 → 实现」展开。第 1 章讲堆结构和分代的原因，第 2-4 章讲对象的分配路径、流转与 GC 分类、空间担保，第 5-6 章讲对象死亡的判定与四种引用，第 7 章讲清理算法，第 8-11 章讲收集器（经典收集器、CMS、G1、ZGC），第 12 章简讲 Shenandoah，第 13 章收口。只想看收集器的读者可以跳到第 8 章。</p>
+<hr>
+<h2 id="一、堆的空间结构：永久代的消失与新生代、老年代"><a href="#一、堆的空间结构：永久代的消失与新生代、老年代" class="headerlink" title="一、堆的空间结构：永久代的消失与新生代、老年代"></a>一、堆的空间结构：永久代的消失与新生代、老年代</h2><p>上一篇讲类加载时留了一个尾巴：类的卸载要等 GC。这一篇从 GC 的战场——堆——讲起，先把它的结构摆出来。</p>
+<h3 id="1-1-JDK-7-8-的两次变化"><a href="#1-1-JDK-7-8-的两次变化" class="headerlink" title="1.1 JDK 7 &#x2F; 8 的两次变化"></a>1.1 JDK 7 &#x2F; 8 的两次变化</h3><p>在 JDK 7 之前，堆分为三块：新生代、老年代和永久代。永久代其实就是方法区的实现，类元数据、常量都放在里面。</p>
+<p>到了 JDK 8，结构发生了变化：永久代被移除了，取而代之的元空间落在本地内存里（口径与上一篇一致：直接内存特指 NIO 的堆外缓冲区那块，元空间不属于它）；运行时常量池仍然在方法区里，也就是跟着元空间走；字符串常量池则在 JDK 7 就已经移到了堆里面，这个变化简单知道就好，对本文后面的内容影响不大。</p>
+<table>
+<thead>
+<tr>
+<th>版本</th>
+<th>堆结构的变化</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>JDK 6 及以前</td>
+<td>堆 &#x3D; 新生代 + 老年代 + 永久代（方法区的实现）</td>
+</tr>
+<tr>
+<td>JDK 7</td>
+<td>字符串常量池移入堆</td>
+</tr>
+<tr>
+<td>JDK 8</td>
+<td>永久代移除，元空间落在本地内存；运行时常量池随方法区留在元空间</td>
+</tr>
+</tbody></table>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/heap-structure-evolution.png" alt="JDK 7 / JDK 8 堆结构演变与新生代分区"></p>
+<h3 id="1-2-新生代与老年代"><a href="#1-2-新生代与老年代" class="headerlink" title="1.2 新生代与老年代"></a>1.2 新生代与老年代</h3><p>新生代分为 Eden 区（伊甸园区）和两个 Survivor 区（S0 和 S1）。之所以要两个 Survivor，是因为新生代对应的垃圾清理算法是标记-复制算法——复制算法需要一块空闲空间来接收存活对象，为什么需要两个，第 3 章和第 7 章会解释，这里先不展开。</p>
+<p>老年代里放的是熬过新生代筛选的对象。整体上，堆主要就是这样划分的。</p>
+<p>要说明一点：并不是所有垃圾收集器都使用分代思想——比较老的或比较新的实现里都有不分代的，但主流收集器大多采用。</p>
+<h3 id="1-3-为什么这样区分"><a href="#1-3-为什么这样区分" class="headerlink" title="1.3 为什么这样区分"></a>1.3 为什么这样区分</h3><p>这样区分的主要原因，来自工程师的大量统计：绝大多数对象都是朝生夕死的，刚创建出来没多久就销毁了，只有少部分对象能够长期存活。</p>
+<p>因此在区域划分上，可以把对象分成两类：</p>
+<ul>
+<li>存活时间久的对象：活得越久，被清理的概率越小。</li>
+<li>经常需要清理的对象：创建后很快就销毁，需要更频繁地处理。</li>
+</ul>
+<p>后续就把内存划分成两块区域：新生代存放比较新的、被销毁概率较大的对象；老年代存放被销毁概率很小的对象。分成两块之后，可以对不同区域采用不同的算法，根据对象的特性区别对待，以节省资源。</p>
+<p>对于经常创建和销毁的对象，肯定要经常进行 GC，这时只需要扫描新生代这一块内存；老年代的回收频率相对较低，在传统分代收集器里通常要等快满时才触发，而不同收集器会采用不同策略——比如 G1 会根据老年代各 Region 的回收价值主动安排混合回收（第 10 章展开）。这样做的好处是，不必每次把整块区域全部扫一遍。否则每次都对整个堆做标记、判断哪些对象快死了再清理，会浪费很多资源。</p>
+<p>比例上，在传统分代收集器的默认参数配置下（<code>-XX:NewRatio=2</code>、<code>-XX:SurvivorRatio=8</code>），新生代与老年代常见比例约为 1 比 2，新生代内部 Eden、S0、S1 约为 8 比 1 比 1。这些比例不是所有收集器固定采用的配置，实际大小还受收集器策略和 JVM 自适应调整的影响——比如 G1 就不按固定比例划分堆。新生代占小头的原因，与对象的分布对应：新生代里绝大多数对象朝生夕死，不需要占太大空间，只要能快速清理就行；而存活下来的对象会持续累积到老年代，老年代要给这些长寿对象留出更大的空间。Eden 占 8、两个 Survivor 各占 1 的原因类似：因为大部分对象不会被保留下来，只有很少部分存活，所以只需要很小的空间（两个 Survivor）放它们。</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/generation-reason.png" alt="朝生夕死的对象分布与 1:2、8:1:1 比例的对应"></p>
+<p>结构摆出来了。下一个问题是：一个新创建的对象，到底会落在这块堆的哪个位置？</p>
+<hr>
+<h2 id="二、对象的分配路径：从-Eden-到-OOM-的兜底链"><a href="#二、对象的分配路径：从-Eden-到-OOM-的兜底链" class="headerlink" title="二、对象的分配路径：从 Eden 到 OOM 的兜底链"></a>二、对象的分配路径：从 Eden 到 OOM 的兜底链</h2><p>结构讲完，下面走一遍普通对象的分配路径。它有一条主路径和一条兜底链：空间不够时，JVM 按相对固定的次序逐级往上找空间，但不是所有对象都会走完全程。</p>
+<h3 id="2-1-普通对象的主路径与兜底链"><a href="#2-1-普通对象的主路径与兜底链" class="headerlink" title="2.1 普通对象的主路径与兜底链"></a>2.1 普通对象的主路径与兜底链</h3><p>先交代一个细节：普通小对象通常优先在当前线程的 TLAB（Thread Local Allocation Buffer，线程本地分配缓冲区，上一篇 2.4 讲过）里分配，TLAB 本身属于 Eden 区；TLAB 空间不足时会重新申请 TLAB 或走慢速分配路径。为聚焦主线，下面按「在 Eden 分配」来讲。</p>
+<ol>
+<li>普通 <code>new</code> 出来的小对象，先在新生代的 Eden 区创建。</li>
+<li>Eden 空间不够时，JVM 会先做一次空间分配担保检查——判断老年代能不能兜住这次新生代回收（担保怎么判断，第 4 章展开），然后可能触发一次 Young GC（新生代垃圾回收，各类 GC 名词第 4 章统一讲，这里先记住这个名字）。</li>
+<li>Young GC 之后，存活对象复制到 Survivor 区，其中达到晋升条件的直接进入老年代。清理之后 Eden 空出来了，新对象放进 Eden——绝大多数分配走到这一步就结束。</li>
+<li>复制时 Survivor 装不下，或者对象按年龄规则到了该走的时候，部分存活对象会提前转移到老年代——转移是按年龄阈值、动态年龄判定这些规则逐个判断的，不是等 Survivor 填满再统一搬运。</li>
+<li>老年代也接收不了这些晋升对象时（担保失败），可能触发 Full GC 或出现晋升失败。Full GC 是对整个堆的收集，会产生 STW（Stop The World，暂停所有用户线程，8.1 展开），停顿长短因收集器而异——总体是比较耗时的操作。</li>
+<li>如果 GC 之后仍无法满足内存分配需求，最终可能抛出 OOM（OutOfMemoryError，内存溢出）。</li>
+</ol>
+<p>所以这条链不是「所有对象必须走完的固定流程」，而是空间不足时的兜底次序；实际行为以具体收集器的实现为准。</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/allocation-flow.png" alt="对象分配主路径与空间不足时的兜底链"></p>
+<h3 id="2-2-大对象预分配：直入老年代的条件"><a href="#2-2-大对象预分配：直入老年代的条件" class="headerlink" title="2.2 大对象预分配：直入老年代的条件"></a>2.2 大对象预分配：直入老年代的条件</h3><p>这条路径有一个优化分支：大对象。</p>
+<p>假设创建了一个很大的对象，比如图片对象。按正常流程它先进 Eden，放不下就触发上面那串机制——大对象很可能放不进 Survivor，导致 Survivor 满，进而触发担保、Full GC，这一趟下来耗费很多资源；即使放得进，从 Eden 复制到 Survivor 也有可观的复制开销。</p>
+<p>针对这种情况，HotSpot 提供了大对象预分配策略：通过 <code>-XX:PretenureSizeThreshold</code> 设置阈值，让超过该阈值的对象直接在老年代分配，不走先在新生代轮换、多次存活的流程。要说明的是，这不是所有大对象的默认归宿：该参数默认值为 0，即不启用；而且主要对 Serial、ParNew 这类新生代收集器生效（第 8 章展开）。阈值设得过大，大对象照样先进 Eden；设得过小，又会让本该短期存活的对象过早占住老年代，需要按业务权衡。</p>
+<p>如果确实创建了大对象又很快不用了，那也没办法，只能等到老年代清理时再把它清掉。另外，G1 对巨型对象有专门的 Humongous Region 处理，本文不展开。</p>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>触发条件</th>
+<th>动作</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>主路径</td>
+<td>Eden 放不下 → Young GC 后腾出空间</td>
+<td>存活对象进 Survivor &#x2F; 达晋升条件的进老年代，新对象进 Eden</td>
+</tr>
+<tr>
+<td>Survivor 空间不足</td>
+<td>复制时目标 Survivor 装不下</td>
+<td>部分对象直接晋升老年代</td>
+</tr>
+<tr>
+<td>老年代接收不了</td>
+<td>可用空间不足以接收晋升对象</td>
+<td>触发 Full GC 或晋升失败</td>
+</tr>
+<tr>
+<td>兜底失败</td>
+<td>GC 后仍无法满足分配需求</td>
+<td>抛出 OutOfMemoryError</td>
+</tr>
+</tbody></table>
+<p>这条路径覆盖了绝大多数对象。剩下的少数对象会一直存活，它们怎么从新生代走进老年代？下一章讲流转。</p>
+<hr>
+<h2 id="三、对象的流转：Survivor-轮换与年龄晋升"><a href="#三、对象的流转：Survivor-轮换与年龄晋升" class="headerlink" title="三、对象的流转：Survivor 轮换与年龄晋升"></a>三、对象的流转：Survivor 轮换与年龄晋升</h2><p>分配路径讲的是对象怎么进来，这一章讲对象在新生代内部怎么流转、什么时候离开。先说明：这里只是逻辑上的说明，实际操作要按照对应的垃圾收集器及其实现来做。</p>
+<h3 id="3-1-一次-Young-GC-后发生什么"><a href="#3-1-一次-Young-GC-后发生什么" class="headerlink" title="3.1 一次 Young GC 后发生什么"></a>3.1 一次 Young GC 后发生什么</h3><p>对象一般在 Eden 区分配（大对象直入老年代的优化这里先不提）。出生在 Eden 的对象，经过一次 Young GC 后会转移到 S0 或 S1，此时年龄增长为 1。</p>
+<p>每次 Young GC，会把 Eden 里新存活的对象和原有 Survivor 区里的对象一起挪到另一块 Survivor 空间里，以消除内存碎片。</p>
+<p>举个例子：此时存活对象都在 S0 里，Eden 区正常存放对象。进行一次 Young GC 之后，Eden 区的对象只剩下少数存活下来，这些对象会和 S0 区域里的对象一起转移到 S1 区。整个 Eden 区就又空了。</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/promotion-cycle.png" alt="Eden / S0 / S1 轮换与年龄累加"></p>
+<h3 id="3-2-年龄阈值与动态年龄判定"><a href="#3-2-年龄阈值与动态年龄判定" class="headerlink" title="3.2 年龄阈值与动态年龄判定"></a>3.2 年龄阈值与动态年龄判定</h3><p>当对象的存活年龄达到指定阈值，它就转移到老年代。</p>
+<p>阈值怎么定？晋升年龄由 <code>-XX:MaxTenuringThreshold</code> 等参数控制，且受收集器、参数配置和动态年龄判定的影响：JDK 8 的 Parallel GC（即 Parallel Scavenge）默认最大年龄阈值是 15，也就是对象最多要熬到 15 岁。注意达到阈值只是晋升条件之一，配合下面的动态年龄判定，多数对象不必完整经历这么多次 GC。</p>
+<p>另外，这个阈值还会动态调整。对象在 Survivor 区不断经历转移和复制，JVM 会做统计：按年龄从小到大累计，如果某个年龄及其以下的对象占用空间超过 Survivor 的目标存活比例，就会把这个年龄作为新的晋升年龄，该年龄及以上的对象全部转移到老年代。</p>
+<p>举例：假设某次统计发现年龄为 3 的对象（含更小年龄）累计占用了 Survivor 区超过 50% 的内存（比如 55%），说明 Survivor 中大部分存活对象集中在年龄 3 及以下，JVM 就会把晋升阈值动态调整到 3，把年龄 3 及以上的对象全部转入老年代。</p>
+<p>这个 50% 不是固定的，可以配置，参数是 <code>-XX:TargetSurvivorRatio=percent</code>，即目标存活比率。</p>
+<table>
+<thead>
+<tr>
+<th>晋升规则</th>
+<th>内容</th>
+<th>参数与默认值</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>固定阈值</td>
+<td>年龄达到 <code>-XX:MaxTenuringThreshold</code> 即晋升（晋升条件之一）</td>
+<td>Parallel GC 默认 15</td>
+</tr>
+<tr>
+<td>动态年龄判定</td>
+<td>某年龄及以下对象累计占用超过 Survivor 空间的一半时，该年龄及以上全部晋升</td>
+<td><code>-XX:TargetSurvivorRatio=percent</code>，默认 50</td>
+</tr>
+</tbody></table>
+<p>流转讲清楚了。但第 2 章出现的「Young GC」「Full GC」这些名词还没正式定义，Survivor 装不下时的担保机制也只提了名字——下一章补齐这两块。</p>
+<hr>
+<h2 id="四、GC-的分类与空间分配担保"><a href="#四、GC-的分类与空间分配担保" class="headerlink" title="四、GC 的分类与空间分配担保"></a>四、GC 的分类与空间分配担保</h2><p>上一章留了两个尾巴：GC 名词的定义和担保机制的展开，本章依次补齐。</p>
+<h3 id="4-1-GC-有哪几种"><a href="#4-1-GC-有哪几种" class="headerlink" title="4.1 GC 有哪几种"></a>4.1 GC 有哪几种</h3><p>GC 就是垃圾回收。大类上分两种：部分收集和整堆收集。</p>
+<p>部分收集不是清理整个堆，又分三类：</p>
+<ul>
+<li>Young GC：新生代的收集。</li>
+<li>Old GC：也叫 Major GC，老年代收集。Major GC 这个叫法历史上与 Full GC 有混用，不同资料口径不一，本文按「Old GC &#x3D; 老年代收集」使用。</li>
+<li>Mixed GC：整个新生代加部分老年代的 GC。</li>
+</ul>
+<p>整堆收集就是 Full GC，对整个堆进行收集。整堆收集是否捎带回收方法区中的元数据，取决于收集器、JDK 版本以及类卸载条件等因素。</p>
+<p>要注意：具体选取什么策略，不一定每个垃圾收集器都会用到全部四种 GC，可能只用其中某两种。这些名称主要用于描述 GC 的收集范围；具体收集器的回收流程和阶段划分并不完全相同，比如 G1 有 Young GC、Mixed GC 和 Full GC 等不同收集方式，后续章节展开。</p>
+<table>
+<thead>
+<tr>
+<th>GC 类型</th>
+<th>收集范围</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Young GC</td>
+<td>新生代</td>
+</tr>
+<tr>
+<td>Old GC（Major GC）</td>
+<td>老年代</td>
+</tr>
+<tr>
+<td>Mixed GC</td>
+<td>整个新生代 + 部分老年代</td>
+</tr>
+<tr>
+<td>Full GC</td>
+<td>整个堆</td>
+</tr>
+</tbody></table>
+<h3 id="4-2-空间分配担保：早期规则与-JDK-8-的简化"><a href="#4-2-空间分配担保：早期规则与-JDK-8-的简化" class="headerlink" title="4.2 空间分配担保：早期规则与 JDK 8 的简化"></a>4.2 空间分配担保：早期规则与 JDK 8 的简化</h3><p>第 2 章说到，Survivor 装不下时要把对象转移到老年代。下面先介绍早期 HotSpot 的空间分配担保机制，用它来理解 JVM 为什么要在 Young GC 之前提前判断老年代空间是否够用。要注意，JDK 6 Update 24 之后这套判断规则已经简化，JDK 8 不能直接照搬下面的三种情况——版本差异在本节末尾说明。</p>
+<p>早期规则下，JVM 会先做一次提前检查，主要比较三个值：</p>
+<ol>
+<li>历史上每次晋升到老年代的平均对象占用内存大小。</li>
+<li>老年代可用于接收晋升对象的可用空间。</li>
+<li>此时新生代所有对象的总空间（因为这时还没做新生代清理）。</li>
+</ol>
+<p>策略有三种：</p>
+<ol>
+<li>老年代可用空间 <strong>大于</strong> 新生代所有对象总空间：在这套担保规则下可以确定老年代能兜底，直接进行正常的 Young GC，后续 Survivor 装不下再转移，反正老年代装得下。</li>
+<li>老年代可用空间 <strong>小于</strong> 历史平均晋升空间：肯定装不下，直接进行 Full GC，不先 Young GC。</li>
+<li>老年代可用空间大于历史平均晋升空间，但小于新生代总空间：可能装得下也可能装不下，JVM 先赌一把，允许 Young GC。清理之后，实际晋升的对象能放进老年代就不需要额外操作；放不下，再做 Full GC 保底。</li>
+</ol>
+<p>三个例子（新生代总对象 100 MB、历史平均晋升 20 MB）：</p>
+<ol>
+<li>老年代剩余 120 MB：120 &gt; 100 且 120 &gt; 20，必定兜底，直接 Young GC。</li>
+<li>老年代剩余 25 MB：20 &lt; 25 &lt; 100，和 50 MB 同属「不确定」分支，先 Young GC；实际晋升放不下再 Full GC。</li>
+<li>老年代剩余 50 MB：20 &lt; 50 &lt; 100，不确定，先 Young GC。实际晋升不超过 50 MB 就正常放，放不下再 Full GC 兜底。</li>
+</ol>
+<p>整体逻辑就是：能确定装得下，直接 Young GC；确定装不下，直接 Full GC；不确定，先 Young GC，失败再 Full GC。</p>
+<table>
+<thead>
+<tr>
+<th>情况</th>
+<th>条件</th>
+<th>动作</th>
+<th>例子（新生代 100 MB &#x2F; 历史平均 20 MB）</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>必定兜底</td>
+<td>老年代可用空间 &gt; 新生代总对象</td>
+<td>直接 Young GC</td>
+<td>剩余 120 MB</td>
+</tr>
+<tr>
+<td>肯定不够</td>
+<td>老年代可用空间 &lt; 历史平均晋升</td>
+<td>直接 Full GC</td>
+<td>剩余 15 MB</td>
+</tr>
+<tr>
+<td>不确定</td>
+<td>大于历史平均、小于新生代总对象</td>
+<td>先 Young GC，失败再 Full GC</td>
+<td>剩余 50 MB 或 25 MB（同属此分支）</td>
+</tr>
+</tbody></table>
+<p>补上 JDK 8 的版本边界：上面这套逐级比较的担保规则是 JDK 6 Update 24 之前的逻辑，当时还会检查老年代的连续空间；从 6u24 开始规则简化为只与历次晋升的平均大小比较——老年代可用空间大于历次晋升平均大小就视为担保成功，直接进行 Young GC，不再比较新生代总空间；小于则触发 Full GC。这也是 JDK 8 的默认行为。前面三种情况的三个例子，是为了把「担保」这个判断的思路讲清楚，实际线上以简化后的规则为准。</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/guarantee-decision.png" alt="早期担保规则的三个比较值与三种策略分支"></p>
+<p>到这里，对象怎么放、怎么挪都讲完了。清理发生之前还有一个更根本的问题：JVM 怎么判断一个对象已经死了？</p>
+<hr>
+<h2 id="五、判断对象死亡：引用计数法与可达性分析"><a href="#五、判断对象死亡：引用计数法与可达性分析" class="headerlink" title="五、判断对象死亡：引用计数法与可达性分析"></a>五、判断对象死亡：引用计数法与可达性分析</h2><p>这一章回答上面的问题，判定方式有两种：引用计数法和可达性分析法。重点讲可达性分析，因为引用计数法问题比较多，主流 JVM（含 HotSpot）都不用它。</p>
+<h3 id="5-1-引用计数法：为什么不用"><a href="#5-1-引用计数法：为什么不用" class="headerlink" title="5.1 引用计数法：为什么不用"></a>5.1 引用计数法：为什么不用</h3><p>大致做法是：每个对象有一个引用计数，有一个对象引用它就加一，引用失效就减一，计数器为零等于没有任何人引用它。</p>
+<p>问题出在循环引用。比如 Object A 和 Object B 互相引用，但没有任何其他对象引用它们。这两个对象在空间上其实是孤立的——除了互相引用对方，没有任何对象使用它们，它们很可能已经没用了，但计数器永远不会归零。</p>
+<p>用代码说明：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">Node</span> &#123;</span><br><span class="line">    Node next;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="type">Node</span> <span class="variable">a</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">Node</span>();   <span class="comment">// 外界引用，指向 A</span></span><br><span class="line"><span class="type">Node</span> <span class="variable">b</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">Node</span>();   <span class="comment">// 外界引用，指向 B</span></span><br><span class="line">a.next = b;            <span class="comment">// A 内部指向 B</span></span><br><span class="line">b.next = a;            <span class="comment">// B 内部指向 A</span></span><br><span class="line">a = <span class="literal">null</span>;              <span class="comment">// 断开外界对 A 的引用</span></span><br><span class="line">b = <span class="literal">null</span>;              <span class="comment">// 断开外界对 B 的引用</span></span><br></pre></td></tr></table></figure>
+
+<p>通常我们会用一个变量保存 <code>new</code> 创建的对象引用（这种引用就是第 6 章要讲的强引用；直接写 <code>new Object()</code> 不接收也可以创建对象，只是引用没有保存在可持续访问的位置），把这两个引用置为 null 之后，外界没有任何引用变量指向它们，只有它们内部互相指向。外部根本获取不到这两个对象，而拿不到对象就无法获取它的内部，所以这两个对象实际上已经不可达，计数器却还是 1，永远清不掉。</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/ref-count-cycle.png" alt="A、B 互相引用，外界引用置 null 后计数器无法归零"></p>
+<h3 id="5-2-可达性分析与-GC-Roots"><a href="#5-2-可达性分析与-GC-Roots" class="headerlink" title="5.2 可达性分析与 GC Roots"></a>5.2 可达性分析与 GC Roots</h3><p>可达性分析和上面的思路不一样：它从 GC Roots（根节点）出发，沿着引用链查找，找到的对象标记，没找到的不标记；没标记的对象需要清理，标记的对象不清理。</p>
+<p>好处是：如果对象是孤立的，从 GC Roots 出发可以判断出一个整体的孤立链，把这个孤立链中的所有对象一起清理。循环引用解决不了的问题，它解决了。</p>
+<p>GC Roots 并不是一个固定不变的简单列表，不同 JVM 实现会根据自身运行时结构确定根集合，HotSpot 的根集合还涉及类加载器相关引用、JVM 内部持有的对象、部分运行时数据结构中的引用等。下面列出几种常见的 GC Roots：</p>
+<ol>
+<li><strong>虚拟机栈中引用的对象</strong>。每调用一个方法就有一个栈帧进虚拟机栈，只要方法还没出栈，方法里的对象引用就是有效的，可以作为 GC Root。</li>
+<li><strong>本地方法栈中 JNI（Java Native Interface）引用的对象</strong>。native 方法实际执行的是 C 或 C++ 程序，JVM 经 JNI 调用这些本地代码；本地代码持有的引用，其指向的对象被认为是存活的，不能清理——如果清理了，后面这段程序就找不到回来的入口或出口。JNI 在手动使用时很难遇到，了解即可。</li>
+<li><strong>方法区中类静态属性引用的对象</strong>。类静态属性随类一起存活，只要类不卸载就一直存在。注意：它作为 GC Root 的前提是被引用着。<code>static</code> 引用在类初始化时赋上初值，之后代码仍然可以修改它，所有对象共享同一个引用；如果某个地方把它改成了 null，那它引用的对象照样会被清理。无论字段是否用 <code>final</code> 修饰——<code>static final</code> 只是限制引用重新赋值，并不构成一种独立的 GC Roots 类型——只要它仍持有对象引用且所属类存活，对象就保持可达。</li>
+<li><strong>被同步锁持有的对象</strong>。当对象被线程持有监视器锁时，JVM 要确保它在锁使用期间不会被回收，因此锁对象也可能作为 GC Root 被追踪：用在普通方法上，锁的是当前实例；用在静态方法上，锁的是 Class 对象。如果锁对象在持有期间被回收，会引发很严重的问题，所以 JVM 保证它和它引用的对象在锁持有期间不会消失。</li>
+</ol>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/gc-roots-list.png" alt="四种常见 GC Roots 及各自的位置"></p>
+<h3 id="5-3-两次标记与-finalize"><a href="#5-3-两次标记与-finalize" class="headerlink" title="5.3 两次标记与 finalize"></a>5.3 两次标记与 finalize</h3><p>对象不是被判定为可回收之后就一定会被回收。如果它重写了 finalize 方法，并且这个方法尚未执行过，JVM 判定它不可达之后不会立刻清理，而是把它加入待处理队列，由 Finalizer 线程异步执行它的 finalize 方法——这给了它一次「自救」的机会。</p>
+<p>举个例子：一个对象重写了 finalize 方法，方法体里把自己挂到某个现存的 GC Roots 上——比如把自己赋值给一个类静态属性（<code>Holder.self = this</code>），或者塞进某个栈上还活着的对象能访问到的结构里。finalize 执行完，JVM 再做第二次检查：这个对象又能从 GC Roots 走到了，可达，这次回收就逃掉了；如果方法里什么都没挂，第二次检查它仍然不可达，就会被正常清理。</p>
+<p>这个过程就是两次标记——它只针对重写了 finalize 且尚未执行过的对象，不是所有不可达对象都要经历。</p>
+<p>几点边界：垃圾清理并不一定要等 finalize 执行完；也不保证这个方法一定会被调用，有执行资格的对象至多执行一次；JDK 9 开始，finalize 被标记为废弃，JDK 18 进一步标记为待移除，但目前并没有删除该机制。由于它执行时机不确定、有性能开销和资源管理风险，实际开发中不建议使用，了解就好。</p>
+<h3 id="5-4-一个-Demo：完整的可达性判断"><a href="#5-4-一个-Demo：完整的可达性判断" class="headerlink" title="5.4 一个 Demo：完整的可达性判断"></a>5.4 一个 Demo：完整的可达性判断</h3><p>下面用一个简单的 Demo，把「从 GC Roots 出发，判断哪些对象可用、哪些不可用」走一遍。代码包含多种情况：栈上局部变量、普通静态属性、static final 静态属性、同步锁持有的对象、循环引用、引用置 null。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">GcRootsDemo</span> &#123;</span><br><span class="line">    <span class="comment">// GC Roots ③：类静态属性引用的对象（非 null 时成立）</span></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">static</span> <span class="type">Object</span> <span class="variable">staticHolder</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">Object</span>();</span><br><span class="line">    <span class="comment">// GC Roots ③：静态属性（static final，引用不可重新赋值），可达</span></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">static</span> <span class="keyword">final</span> <span class="type">Object</span> <span class="variable">CONSTANT</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">Object</span>();</span><br><span class="line">    <span class="keyword">static</span> <span class="keyword">class</span> <span class="title class_">Node</span> &#123;</span><br><span class="line">        Node peer;</span><br><span class="line">    &#125;</span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">static</span> <span class="keyword">void</span> <span class="title function_">main</span><span class="params">(String[] args)</span> &#123;</span><br><span class="line">        <span class="type">Object</span> <span class="variable">localRef</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">Object</span>();   <span class="comment">// GC Roots ①：栈帧局部变量表引用</span></span><br><span class="line">        <span class="type">Node</span> <span class="variable">a</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">Node</span>();</span><br><span class="line">        <span class="type">Node</span> <span class="variable">b</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">Node</span>();</span><br><span class="line">        a.peer = b;                       <span class="comment">// A -&gt; B</span></span><br><span class="line">        b.peer = a;                       <span class="comment">// B -&gt; A：循环引用</span></span><br><span class="line">        <span class="keyword">synchronized</span> (localRef) &#123;         <span class="comment">// GC Roots ④：锁对象被持有</span></span><br><span class="line">            localRef = <span class="literal">null</span>;              <span class="comment">// 断开栈上引用</span></span><br><span class="line">            a = <span class="literal">null</span>;                     <span class="comment">// 断开外界对 A 的引用</span></span><br><span class="line">            b = <span class="literal">null</span>;                     <span class="comment">// 断开外界对 B 的引用</span></span><br><span class="line">            <span class="comment">// 此刻 a、b 两个 Node 只互相引用，从 GC Roots 出发不可达</span></span><br><span class="line">        &#125;</span><br><span class="line">        System.gc(); <span class="comment">// 建议式触发：a、b 会被回收；staticHolder、CONSTANT 不会</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>从 GC Roots 出发的完整链路分析：</p>
+<table>
+<thead>
+<tr>
+<th>对象</th>
+<th>引用来源</th>
+<th>是否可达</th>
+<th>结论</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>localRef</code> 原对象</td>
+<td>栈上局部变量 + <code>synchronized</code> 锁</td>
+<td>代码块内可达；块结束、引用置 null 后两条根都消失</td>
+<td>回收</td>
+</tr>
+<tr>
+<td><code>staticHolder</code> 引用的对象</td>
+<td>类静态属性</td>
+<td>可达</td>
+<td>不回收</td>
+</tr>
+<tr>
+<td><code>CONSTANT</code> 引用的对象</td>
+<td>类静态属性（<code>static final</code>）</td>
+<td>可达</td>
+<td>不回收</td>
+</tr>
+<tr>
+<td><code>a</code>、<code>b</code> 两个 Node</td>
+<td>只有互相引用，外界引用已置 null</td>
+<td>不可达</td>
+<td>回收</td>
+</tr>
+</tbody></table>
+<p>逐条看：栈上的 <code>localRef</code> 起初被局部变量表引用，又被 <code>synchronized</code> 持有，两条根都指向它，块内可达；代码块结束、锁释放、引用置 null 之后，两条根都消失，它同样不可达。<code>staticHolder</code> 和 <code>CONSTANT</code> 都挂在类静态属性上（后者是 <code>static final</code>，引用不可重新赋值），类不卸载它们就在，可达；<code>a</code>、<code>b</code> 外界的引用被置 null 后，从任何一条 GC Roots 出发都走不到它们，只有它们之间的 peer 互相指着——这就是第 5.1 节引用计数法清不掉的场景，可达性分析从根出发一查，整个孤立链一起判死。这说明可达性分析能正确处理循环引用。</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/reachability-demo.png" alt="Demo 中各对象与 GC Roots 的引用链及可达性结论"></p>
+<p>死亡判定围绕「引用」展开，而引用本身还分强度——同样不可达，软引用和虚引用的处理并不一样。下一章先讲四种引用。</p>
+<hr>
+<h2 id="六、四种引用强度"><a href="#六、四种引用强度" class="headerlink" title="六、四种引用强度"></a>六、四种引用强度</h2><p>判死和引用强度有关。JDK 1.2 之后对引用做了拓展，分四种，强度依次递减：强引用、软引用、弱引用、虚引用。</p>
+<h3 id="6-1-强引用"><a href="#6-1-强引用" class="headerlink" title="6.1 强引用"></a>6.1 强引用</h3><p>正常代码里写的，比如 <code>new String()</code>、<code>new User()</code>，前面用一个变量接收，这就是强引用。只要一个对象仍然被强引用链路可达，GC 就不会回收它；如果所有强引用都断开、也没有其他可达路径，它照样会被回收。而当强引用对象仍然可达、GC 之后内存还是不够时，就会直接报 OutOfMemoryError——此时即使让程序终止，也不会清理掉这些对象。</p>
+<h3 id="6-2-软引用"><a href="#6-2-软引用" class="headerlink" title="6.2 软引用"></a>6.2 软引用</h3><p>软引用的灵活性比较大：内存压力大的时候它就可能被清理，但不保证只在内存不足时清理；它只保证一点——在抛出 OOM 之前，软引用的对象肯定被清掉。只要垃圾收集器没有清理它，它就可以正常使用。</p>
+<p>典型用途是图片缓存这类不影响主业务的东西：缓存被清掉之后，程序也能照常跑，重新加载就行。</p>
+<p>软引用还可以配合引用队列使用：当引用的对象被清除后，引用本身会在后续处理中进入引用队列，程序通过队列感知对象的回收状态、做相应的资源清理——队列不是用来再执行一次对象回收的。JDK 里封装了很多对应的类，很多场景里引用队列已经封装好算法和逻辑，简单了解就好。</p>
+<h3 id="6-3-弱引用"><a href="#6-3-弱引用" class="headerlink" title="6.3 弱引用"></a>6.3 弱引用</h3><p>弱引用比软引用更弱，生命周期更短：当垃圾收集器发现对象既不是强可达、也不是软可达，而仅通过弱引用可达时，就会清除对应的弱引用，对象不会因弱引用而继续存活；清除动作发生在垃圾回收真正执行时。弱引用同样可以配引用队列，也不一定马上入队。</p>
+<p>和软引用的区别一句话说清：弱引用一旦在可达性分析中发现仅弱引用可达（既非强可达也非软可达）就清除；软引用则要看内存压力，JVM 只保证在抛出 OOM 之前清除软引用。</p>
+<h3 id="6-4-虚引用"><a href="#6-4-虚引用" class="headerlink" title="6.4 虚引用"></a>6.4 虚引用</h3><p>虚引用在代码里基本不会写，主要用于接收对象可达性变化的通知，然后配合引用队列安排清理工作。它和软、弱引用最大的区别是：必须和引用队列联合使用，这是强制要求；而且虚引用被清理之后，完全无法拿到这个对象。</p>
+<table>
+<thead>
+<tr>
+<th>引用</th>
+<th>什么时候回收</th>
+<th>能否拿到对象</th>
+<th>典型用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>强引用</td>
+<td>永不主动回收，宁可 OOM</td>
+<td>可以</td>
+<td>普通业务对象</td>
+</tr>
+<tr>
+<td>软引用</td>
+<td>内存压力大时可能清除；JVM 保证在抛出 OOM 前清除</td>
+<td>可以</td>
+<td>图片缓存</td>
+</tr>
+<tr>
+<td>弱引用</td>
+<td>既非强可达也非软可达、仅弱引用可达时清除</td>
+<td>可以</td>
+<td>引用队列配合场景</td>
+</tr>
+<tr>
+<td>虚引用</td>
+<td>对象照常回收，回收后收到通知</td>
+<td>不可以（<code>get</code> 恒为 null）</td>
+<td>可达性通知 + 引用队列安排清理</td>
+</tr>
+</tbody></table>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/four-references.png" alt="四种引用的强度递减与回收时机"></p>
+<p>引用强度划定了「可达」的边界。边界之内哪些该清、清完内存长什么样，就是下一章三种清理算法要回答的问题。</p>
+<hr>
+<h2 id="七、垃圾收集算法：三种清理方式"><a href="#七、垃圾收集算法：三种清理方式" class="headerlink" title="七、垃圾收集算法：三种清理方式"></a>七、垃圾收集算法：三种清理方式</h2><p>判断完哪些对象是垃圾，下面讲具体怎么清理。主要有三种算法：标记-清除、标记-复制、标记-整理。三种算法的标记过程基本一样，区别在标记完之后怎么处理。</p>
+<h3 id="7-1-标记-清除算法"><a href="#7-1-标记-清除算法" class="headerlink" title="7.1 标记-清除算法"></a>7.1 标记-清除算法</h3><p>把内存分成很多块，每块内存有三种状态：可用内存（完全空闲）、存活对象占用的内存、可回收对象占用的内存。</p>
+<p>先说标记这件事：标记其实标的是不可回收的对象。从 GC Roots 出发，把可达的存活对象在内存里标记为 1，类似一个位图；标记完成后，标记为 0 的就是不可达的对象。可回收对象没有直接被标出来——位图上谁没被标记，谁就是可回收的；某个区域里有对象但没有被标记，这些对象就需要清理。</p>
+<p>清理时把可回收的那段内存清掉，变成空闲状态。问题也在这里：清理之后，使用的内存和空闲内存是交错的、不连续的，会形成很多内存碎片。</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/mark-clear.png" alt="标记-清除：清理后存活对象与空闲内存交错，产生碎片"></p>
+<h3 id="7-2-标记-复制算法"><a href="#7-2-标记-复制算法" class="headerlink" title="7.2 标记-复制算法"></a>7.2 标记-复制算法</h3><p>经典标记-复制算法解决了碎片问题。它把一块内存分成两半，一半使用，一半空闲；使用的那一半同样分为空闲空间、存活对象和可回收对象。</p>
+<p>当使用的一半用完（或需要回收）时，把存活对象复制到另一半内存，并且按顺序排列好；排列完成后，把原来使用的那一半全部清掉，变成空闲的保留空间。存活对象在新的内存里连续排列，没有碎片。</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/mark-copy.png" alt="标记-复制：存活对象复制到另一半，原空间整体清空"></p>
+<p>要注意：传统新生代虽然使用复制算法，但不是把整个新生代对半分，而是 Eden + 两个 Survivor 的结构——每次 Young GC 把 Eden 和来源 Survivor 的存活对象复制到目标 Survivor，两个 Survivor 交替充当目标和来源，这正是第 3 章轮换的算法基础。</p>
+<p>它也有劣势。第一，可用内存变小，直接砍掉一半。第二，如果存活对象比较多，复制会很花时间——要把对象从一半内存复制到另一块。所以它不适合老年代。新生代两个 Survivor 区的轮换用的就是这种算法：需要的空间不大，存活对象少，复制快，而且不产生碎片——第 3 章看到的「存活对象和另一块 Survivor 一起复制过去」，原因就是它。</p>
+<h3 id="7-3-标记-整理算法"><a href="#7-3-标记-整理算法" class="headerlink" title="7.3 标记-整理算法"></a>7.3 标记-整理算法</h3><p>标记-整理和前两种的区别也在标记之后的处理。标记出存活对象、可回收对象之后，它把存活对象按前后顺序，从内存最前边开始排列：所有存活对象一路往后排，前面是连续的存活对象，后面是一整块空闲的可用内存。</p>
+<p>存活对象原本是分散的，清理掉一些之后剩下的是不连续的；标记-整理把它们按原来的顺序移动到整块内存的最前面，同样避免了碎片。它不需要把对象复制到另一块内存，省掉的是复制所需的另一半空闲内存；但移动对象本身仍有开销，移动之后对象的引用地址也要跟着改。</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/mark-compact.png" alt="标记-整理：存活对象向前移动，端部留出连续空闲内存"></p>
+<p>因此它适合老年代这种回收频率不高的场景：如果回收频率很高，每次都要移动对象，效率就不高。</p>
+<table>
+<thead>
+<tr>
+<th>算法</th>
+<th>清理动作</th>
+<th>碎片</th>
+<th>主要代价</th>
+<th>适合区域</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>标记-清除</td>
+<td>就地清掉未标记区域</td>
+<td>有</td>
+<td>碎片导致后续分配难</td>
+<td>—</td>
+</tr>
+<tr>
+<td>标记-复制</td>
+<td>存活对象复制到另一半</td>
+<td>无</td>
+<td>内存减半；存活多时复制慢</td>
+<td>新生代</td>
+</tr>
+<tr>
+<td>标记-整理</td>
+<td>存活对象移动到内存前端</td>
+<td>无</td>
+<td>移动对象并更新引用</td>
+<td>老年代</td>
+</tr>
+</tbody></table>
+<p>三种算法有了，还要分清两个词：算法描述的是怎么处理存活对象和垃圾，收集器则是 JVM 里组织这些算法的具体实现，涉及线程组织、内存管理和并发控制。算法自己不会跑：谁来组织线程、决定什么时候清理、停顿多久？下一章进入收集器。</p>
+<hr>
+<h2 id="八、经典收集器：Serial、ParNew-与-Parallel"><a href="#八、经典收集器：Serial、ParNew-与-Parallel" class="headerlink" title="八、经典收集器：Serial、ParNew 与 Parallel"></a>八、经典收集器：Serial、ParNew 与 Parallel</h2><p>清理算法讲完，下面讲具体的垃圾收集器实现。先说明：有些收集器其实没有进行新旧分代，但下面这几个经典收集器都有分代思想。</p>
+<h3 id="8-1-STW：收集器共同的起点"><a href="#8-1-STW：收集器共同的起点" class="headerlink" title="8.1 STW：收集器共同的起点"></a>8.1 STW：收集器共同的起点</h3><p>先介绍一个概念：Stop The World（STW）。触发 GC 时，收集器会把所有用户线程全部暂停，让 GC 自己去跑——所有线程都停下的这个时刻是安全的。</p>
+<p>要区分两个词：安全点（Safe Point）是线程可以暂停的特定位置，STW 是所有线程停下之后的那个状态；线程都跑到安全点，JVM 才能放心地把它们停住。</p>
+<p>不同收集器需要 STW 的阶段不同：Serial 这类收集器主要在 STW 期间完成回收；而后面的 CMS、G1、ZGC 会把相当一部分工作放到并发阶段执行，STW 只出现在个别阶段。</p>
+<h3 id="8-2-Serial-与-Serial-Old"><a href="#8-2-Serial-与-Serial-Old" class="headerlink" title="8.2 Serial 与 Serial Old"></a>8.2 Serial 与 Serial Old</h3><p>Serial 收集器是最基本、历史最悠久的垃圾收集器，第一款收集器，串行，单线程。发生 GC 后直接进入 STW，把新生代里的对象清理掉，用的是标记-复制算法。它只负责新生代。</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/serial-collection.png" alt="Serial / Serial Old 的收集流程：全程 STW，单条 GC 线程"></p>
+<p>它的老年代搭档是 Serial Old：同样是串行单线程，用 STW 清理老年代，标记-整理算法。新生代和老年代是分开清理的，不是混合清理。所以用这一套，本质上就是两种清理：新生代清理、老年代清理。</p>
+<h3 id="8-3-ParNew"><a href="#8-3-ParNew" class="headerlink" title="8.3 ParNew"></a>8.3 ParNew</h3><p>ParNew 收集器是 Serial 的多线程版本：算法、回收策略都一模一样，只是把原来单线程的 GC Roots 标记、清理改成多线程做。它也只负责新生代。</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/parnew-cms.png" alt="ParNew + CMS 的收集流程：新生代并行；老年代只有初始标记、重新标记两处 STW，其余并发"></p>
+<p>搭配上，ParNew 早期跟 Serial Old 搭配使用，后来 CMS 出来之后就跟 CMS 搭配——新生代 ParNew，老年代 CMS。</p>
+<h3 id="8-4-Parallel-Scavenge-与-Parallel-Old"><a href="#8-4-Parallel-Scavenge-与-Parallel-Old" class="headerlink" title="8.4 Parallel Scavenge 与 Parallel Old"></a>8.4 Parallel Scavenge 与 Parallel Old</h3><p>Parallel Scavenge 是 JDK 8 默认的新生代收集器，跟 ParNew 几乎一模一样，也是并行，但它有一个优化点：关注吞吐量。</p>
+<p>STW 带来的问题是：垃圾很多时停顿可能达到秒级，期间所有用户请求都被挂起，而 GC 又相当频繁——这正是后续其他收集器出现的原因。Parallel Scavenge 并没有改善 STW 问题，它改善的是高效利用 CPU 的问题。</p>
+<p>吞吐量按这样算：用户代码运行时间占总运行时间（用户代码运行时间 + GC 时间）的比例，比例越高越好，收集时间越少，吞吐量越大。它提供参数让用户找到停顿时间和吞吐量的平衡，还有一个自适应调节策略：给一个目标，它去实现。这里简单介绍就好，后续用得不多。</p>
+<p>自适应调节再补充一点（简单说明）：它不关注 STW，停顿可能还是很久，比较适合做计算这类事。它的自适应调节是根据吞吐量、停顿时间等目标动态调整参数——新生代大小、Eden 与 Survivor 比例、晋升年龄阈值、堆相关配置等，并不是简单地把堆调大。</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/parallel-collection.png" alt="Parallel Scavenge + Parallel Old 的收集流程：全程 STW，多条 GC 线程并行"></p>
+<p>搭配上，Parallel Scavenge 一般跟 Parallel Old 一起使用，这也是 JDK 8 的默认搭配。Parallel Old 是多线程版本，使用标记-整理算法。到这里，前面这些收集器只用到了两种算法：新生代标记-复制，老年代标记-整理。</p>
+<table>
+<thead>
+<tr>
+<th>收集器</th>
+<th>负责区域</th>
+<th>线程</th>
+<th>算法</th>
+<th>常见搭配</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Serial</td>
+<td>新生代</td>
+<td>单线程</td>
+<td>标记-复制</td>
+<td>Serial Old</td>
+</tr>
+<tr>
+<td>Serial Old</td>
+<td>老年代</td>
+<td>单线程</td>
+<td>标记-整理</td>
+<td>Serial</td>
+</tr>
+<tr>
+<td>ParNew</td>
+<td>新生代</td>
+<td>多线程</td>
+<td>标记-复制</td>
+<td>Serial Old &#x2F; CMS</td>
+</tr>
+<tr>
+<td>Parallel Scavenge</td>
+<td>新生代</td>
+<td>多线程</td>
+<td>标记-复制</td>
+<td>Parallel Old</td>
+</tr>
+<tr>
+<td>Parallel Old</td>
+<td>老年代</td>
+<td>多线程</td>
+<td>标记-整理</td>
+<td>Parallel Scavenge</td>
+</tr>
+</tbody></table>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/classic-collectors.png" alt="五个经典收集器的分工与两两搭配（JDK 8 默认组合）"></p>
+<p>这批经典收集器有一个共同的代价：清理期间用户线程完全停住，垃圾多时停顿很久。第一个尝试把大部分清理工作挪到 STW 之外的是 CMS——它怎么做的，又为什么被淘汰？下一章展开。</p>
+<hr>
+<h2 id="九、CMS：第一代低停顿收集器"><a href="#九、CMS：第一代低停顿收集器" class="headerlink" title="九、CMS：第一代低停顿收集器"></a>九、CMS：第一代低停顿收集器</h2><p>CMS 收集器的目的就是减少 STW 时间，保证停顿不会那么久。它只负责老年代，使用的是标记-清除算法，而不是标记-整理算法。它是第一代低停顿收集器，后续被淘汰，但在早期确实解决了停顿过久的问题。</p>
+<h3 id="9-1-前置知识：三色标记算法"><a href="#9-1-前置知识：三色标记算法" class="headerlink" title="9.1 前置知识：三色标记算法"></a>9.1 前置知识：三色标记算法</h3><p>要理解 CMS 的并发标记，以及后面 G1、ZGC 的并发标记，先讲一个通用的工具：三色标记算法。它不是 CMS 专属的描述手法，并发收集器内部就是这么做的：把标记过程中的对象按扫描进度分成三种颜色。</p>
+<ul>
+<li>白色：还没有被访问过的对象。标记开始时所有对象都是白色；标记结束后仍是白色的，就是不可达、要清理的对象。</li>
+<li>灰色：自己已经被访问到（确认可达），但它的引用还没扫描完，是「正在扫描」的状态。</li>
+<li>黑色：自己的引用已经全部扫描完成，确认可达，后续不会再扫它。</li>
+</ul>
+<p>颜色的变化对应扫描的推进：从 GC Roots 出发找到的对象先标灰——说明它可达，但引用还没查；把灰色对象的引用逐个扫描，扫到的新对象也标灰；一个灰色对象的引用全部扫完，它就变黑。整个标记像波浪一样从根往外扩：扫完之后，黑色的都是存活对象，白色的都是垃圾。</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/tricolor-marking.png" alt="三色标记算法：颜色随扫描进度变化，黑色存活、白色待清"></p>
+<h3 id="9-2-整体流程"><a href="#9-2-整体流程" class="headerlink" title="9.2 整体流程"></a>9.2 整体流程</h3><p>为方便理解，下面按四个核心阶段走一遍 CMS 的整体流程，暂不展开并发预清理等内部阶段。</p>
+<p><strong>第一步，初始标记</strong>：先进行一次 STW，短暂停顿，只扫描 GC Roots，把这些根直接引用的对象标记出来，作为后续并发标记的起点——起点对象按 9.1 的三色流程继续往下扫。要说明的是，GC Roots 本身并不都是堆中的对象——线程栈局部变量、JNI 引用、静态字段这些是引用的来源，初始标记真正标记出来的是它们直接引用的堆对象。STW 之后恢复线程，这个阶段很短，可能一毫秒不到。</p>
+<p><strong>第二步，并发标记</strong>：用户线程已经恢复，GC 和用户线程同时运行。从初始标记建立的起点往下做可达链分析，按 9.1 的三色流程把确认可达的对象标成黑色，还在扫描的标灰色，慢慢标到全部完成。</p>
+<p>但用户线程是并发运行的，它会改引用——CMS 会记录引用的变化。比如对象 A 原来通过某个属性引用对象 B，并发标记期间用户线程把 A 的引用改成指向对象 C（C 原来是白色），CMS 不会当场处理，而是通过写后屏障把这段新增引用记录下来，留到重新标记阶段处理。</p>
+<p><strong>第三步，重新标记</strong>：再进行一次 STW，修正并发标记期间因用户线程运行导致的引用变化。CMS 通过写屏障记录并发标记期间发生引用修改的对象所在区域，重新标记阶段重新扫描这些被记录的区域，补充标记仍然可达的对象，修正可能的漏标。</p>
+<p>（「把记录在案的黑色对象 A 退灰重扫」是增量更新思想的抽象模型；实际实现还涉及卡表等结构，这里不展开。）</p>
+<p>注意：原来被 A 引用的 B 并不会被改回白色——即使它已经没人引用了。这些「并发期间变成垃圾的对象」就是浮动垃圾，本次清不掉，这是 CMS 产生浮动垃圾问题的原因。</p>
+<p><strong>第四步，并发清理</strong>：和用户线程一起并发运行。并发清理阶段，CMS 不移动存活对象（标记-清除的特点），因此不需要在并发清理期间集中更新引用；它通过空闲链表等机制管理回收出来的内存，并协调并发清理与对象分配。</p>
+<p>STW 在重新标记之后就结束了，用户线程继续运行，和并发清理一起执行。整个 CMS 的 STW 只发生在初始标记和重新标记两个点上，都很短。</p>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>是否 STW</th>
+<th>做什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>初始标记</td>
+<td>是（很短）</td>
+<td>标记 Roots 直接引用的对象</td>
+</tr>
+<tr>
+<td>并发标记</td>
+<td>否</td>
+<td>从 Roots 沿引用链三色标记，记录引用变化</td>
+</tr>
+<tr>
+<td>重新标记</td>
+<td>是（很短）</td>
+<td>重扫被记录的区域，补充标记可达对象</td>
+</tr>
+<tr>
+<td>并发清理</td>
+<td>否</td>
+<td>清除垃圾，不移动对象</td>
+</tr>
+</tbody></table>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/cms-phases.png" alt="CMS 四阶段中用户线程与 GC 线程的交错，两个 STW 点"></p>
+<h3 id="9-3-优点、缺点与退场"><a href="#9-3-优点、缺点与退场" class="headerlink" title="9.3 优点、缺点与退场"></a>9.3 优点、缺点与退场</h3><p>主要优点是并发收集，停顿短。缺点有四个：</p>
+<ol>
+<li>对 CPU 资源比较敏感。</li>
+<li>无法处理浮动垃圾——9.1 定义的那种并发期间变垃圾的对象，本次回收不掉。</li>
+<li>用的是标记-清除算法，会产生大量内存碎片。</li>
+<li>老年代来不及容纳晋升对象时，可能发生并发模式失败（Concurrent Mode Failure），退化为 Serial Old 单线程整理。</li>
+</ol>
+<p>CMS 是一个很优秀的收集器，但停顿时间还是相对久：堆空间大、垃圾多的时候，标记时间还是比较久。它通过并发收集降低了停顿，也带来了上面这些问题。随着 G1 的成熟，CMS 逐渐被取代，在 JDK 9 被标记为废弃、JDK 14 被移除。</p>
+<p>G1 怎么在并发的同时整合内存、把停顿变成可以预测的指标？下一章讲 G1。</p>
+<hr>
+<h2 id="十、G1：Region-化与可预测停顿"><a href="#十、G1：Region-化与可预测停顿" class="headerlink" title="十、G1：Region 化与可预测停顿"></a>十、G1：Region 化与可预测停顿</h2><p>下面讲 G1 收集器。它是一个面向服务器的收集器，主要针对配备多颗处理器、大量内存的机器，能在以极高概率满足 GC 停顿时间要求的同时，还具备高吞吐的性能特征。JDK 9 起，G1 成为 HotSpot 的默认收集器并沿用至今（11.11 有版本汇总）。</p>
+<h3 id="10-1-G1-的特点"><a href="#10-1-G1-的特点" class="headerlink" title="10.1 G1 的特点"></a>10.1 G1 的特点</h3><ul>
+<li><strong>并行与并发</strong>：利用多 CPU、多核的硬件优势缩短 STW 时间，同时用并发的方式让 Java 程序继续运行。</li>
+<li><strong>分代收集</strong>：这里和前面有一个标志性区别。前面的收集器基本区分新生代、老年代，由不同收集器配合使用；G1 无论新生代还是老年代，都由一个收集器处理。它还是有分代的概念，但没有把新生代和老年代分得那么泾渭分明。G1 的 GC 实际上只有三种：Young GC（正常的新生代 GC，时间很短）、Mixed GC（整个新生代加部分老年代——注意它不会单独清理老年代）、Full GC（对整个堆统一清理）。</li>
+<li><strong>空间整合</strong>：和 CMS 的标记-清除不一样，G1 的核心回收方式是疏散（Evacuation）：把被选中 Region 里的存活对象复制到其他 Region，腾出原来的 Region，在效果上实现了空间整理、减少碎片；发生 Full GC 时才做整堆压缩整理。因为要移动对象，就会出现前面 CMS 不需要处理的「移动对象后改引用」的问题。</li>
+<li><strong>可预测停顿</strong>：和 CMS 一样追求低停顿，但策略不同。给 G1 一个大概的软目标（目标值），它把它当软目标尽量实现，但不保证一定达到，目标也可以放大、拉长。</li>
+</ul>
+<h3 id="10-2-Region：逻辑分代，物理分块"><a href="#10-2-Region：逻辑分代，物理分块" class="headerlink" title="10.2 Region：逻辑分代，物理分块"></a>10.2 Region：逻辑分代，物理分块</h3><p>G1 不像前面的收集器那样在物理空间上分新生代、老年代。它只是逻辑上采用新生代、老年代的概念，实际内存是一块一块的 Region。某几个 Region 被标记为新生代，某几个被标记为老年代，分代只体现在 Region 的角色上。更重要的是，G1 能按回收价值挑选 Region 回收，而不是每次清理整个老年代——各 Region 的预计回收收益和回收成本都会被评估，这是它与 CMS 的本质区别之一，也是 Garbage First 名字的由来（10.3 展开）。</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/g1-regions.png" alt="堆被切成 Region，部分标 E、部分标 O，体现逻辑分代"></p>
+<h3 id="10-3-运行流程"><a href="#10-3-运行流程" class="headerlink" title="10.3 运行流程"></a>10.3 运行流程</h3><p>G1 的回收分两段看：并发标记周期，和其后的空间回收阶段。</p>
+<p><strong>并发标记周期</strong>包含五个阶段：</p>
+<ol>
+<li><strong>初始标记</strong>：STW，通常附加在一次 Young GC 上，把 GC Roots 直接关联的对象标记出来。</li>
+<li><strong>根区域扫描</strong>：并发执行，扫描 Survivor 等根区域直接引用的老年代对象。</li>
+<li><strong>并发标记</strong>：与用户线程并发，从 Roots 沿引用链做可达性分析；内部细节与漏标处理见 10.4。</li>
+<li><strong>最终标记</strong>：STW，处理 SATB 缓冲区等剩余标记工作——对应 CMS 的重新标记，名字不同。</li>
+<li><strong>清理</strong>：包含 STW 和并发工作：统计各 Region 的回收信息、识别完全空闲的 Region 并直接回收（不用等下一轮）、为后续回收排出优先级。</li>
+</ol>
+<p>并发标记周期结束后进入空间回收阶段：G1 分多次执行 Mixed GC，每次以 STW 方式回收整个新生代加上选中的部分老年代 Region，按设置的停顿目标动态决定这一批回收哪些 Region、回收多少，不是一次性全清。清完恢复正常。</p>
+<p>内部实现上，G1 会维护一个优先队列：它不是只看某个 Region 里有多少垃圾，而是综合<strong>预计回收收益</strong>和<strong>回收成本</strong>来评估，在用户设定的停顿时间目标允许的范围内，优先选择回收效率较高的 Region——这也是它名字 Garbage First 的由来。这种按 Region 划分内存、按「收益 &#x2F; 成本」排序回收的方式，保证了在有限时间内尽可能提升收集效率。</p>
+<p>所以 STW 时间点不止三处：初始标记、最终标记、清理中的 STW 部分，以及每一次 Mixed GC，都是停顿点。</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/g1-cycle.png" alt="G1 并发标记周期五阶段 + Mixed GC 分批回收，STW 点与停顿目标"></p>
+<h3 id="10-4-漏标的两个条件"><a href="#10-4-漏标的两个条件" class="headerlink" title="10.4 漏标的两个条件"></a>10.4 漏标的两个条件</h3><p>并发标记会有并发问题。用 9.1 的三色标记来分析，漏标有两种情况：</p>
+<ol>
+<li><p><strong>黑指白</strong>：黑色的对象（已经扫完）后面新增了指向白色对象的引用。黑色代表扫描过了，后续不会再扫它新增的引用，所以这个白色对象会被漏掉。</p>
+</li>
+<li><p><strong>灰断白</strong>：灰色对象（还没扫完）指向白色对象的引用被断开了。这个对象本来会被扫描到，引用断开后就不会被标记到。</p>
+</li>
+</ol>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/tricolor-miss.png" alt="漏标的两个条件：黑指白、灰断白"></p>
+<p><strong>为什么两个条件同时成立才会漏标</strong>：先把并发标记这个时刻里 <code>new</code> 出来的对象排除掉——它们直接按黑色处理，不参与本轮扫描，不存在漏标问题；要分析的是堆里已有的对象。</p>
+<p>先看「黑指白」：黑色对象要新增一个指向白色对象 C 的引用，前提是业务线程此刻手里得有 C——C 要么被某个变量（GC Roots 链路）引用着，要么被某个灰色对象引用着，否则业务线程根本拿不到它。这时只要灰色那边没有断开，C 仍然被灰色引用着，灰色还没扫完，继续扫描时一定会走到 C、把它标灰再标黑，漏不掉。</p>
+<p>再看「灰断白」：灰色对象断开指向 C 的引用后，如果除了这条断掉的引用，再没有别的对象引用 C，那 C 本来就是垃圾，直接清理它不算漏标；如果 C 还活着，它必然还被其他灰色对象引用着——要是被已经扫完的黑色对象引用，它早就不是白色了——照样会被扫到，也漏不掉。</p>
+<p>所以单独任何一个条件都不可能造成漏标，漏标的成立条件是两者恰好凑到一起。用代码写出来就是：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">Object</span> <span class="variable">c</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">Object</span>(); <span class="comment">// 白色对象 C：此刻被变量 c（GC Roots）和灰色对象 greyObj 引用着</span></span><br><span class="line"></span><br><span class="line">blackObj.field = c;      <span class="comment">// ① 黑指白：黑色对象新增指向 C 的引用</span></span><br><span class="line">greyObj.field = <span class="literal">null</span>;    <span class="comment">// ② 灰断白：灰色对象断开指向 C 的引用</span></span><br><span class="line">c = <span class="literal">null</span>;                <span class="comment">// ③ 变量也置 null：断开最后一条普通引用</span></span><br></pre></td></tr></table></figure>
+
+<p>①先把 C 挂到黑色对象上——这条新引用不会再被扫描；②灰色对象断开引用，扫描 C 的那条路径断了；③变量 c 也要置 null——变量是 GC Roots，这步不能少，否则 C 还能从根走到，照样会被标记。三步之后，C 唯一的可达路径只剩黑色对象里那条新引用，它就被漏在了白色里：如果它是活对象，会被错误回收。</p>
+<p>少任何一步都漏不掉：没有①，C 仍被灰色引用着，会被扫到；没有②③，C 还能从灰色对象或变量 c 走到。</p>
+<p>所以只需要打破其中一个条件，漏标就不成立。CMS 和 G1 的两个策略各堵一头，目标一致——保证并发标记结果的正确性不走样——只是记录和补救的时机不同。</p>
+<p><strong>CMS 的做法是增量更新</strong>，针对的是「黑指白」。它内部用一个类似表的结构记录黑色对象，底层用写后屏障：当黑色对象把引用指向白色对象 C 时（比如对象 A 已经扫完，A 的属性指向了白色 C），把这段引用关系记录下来。到重新标记阶段，按 9.2 的流程重扫被记录的对象（抽象模型里可以理解为把黑色对象 A 退灰重扫）——如果引用还在，C 就会变成黑色，不会被清理。</p>
+<p><strong>G1 的做法是原始快照（SATB，Snapshot-At-The-Beginning）</strong>，针对的是「灰断白」。它在对象引用被修改之前，通过写前屏障记录被覆盖的旧引用：比如 A 原本引用 B，现在把 A 的属性改成指向 C，屏障会先记录旧引用 B——无论旧引用是被置为 null 还是被覆盖，只要被覆盖就记录。最终标记阶段处理这些记录，并继续追踪对应对象的引用链，确保并发标记开始时已经存活的对象不会因引用关系被修改而漏标。</p>
+<p>区别在于：CMS 记录的是新增引用方向的黑色对象，G1 记录的是被覆盖的旧引用。SATB 可能保留一些并发标记期间已经变成垃圾的对象——它们就是浮动垃圾，会在后续 GC 中回收；SATB 只保证不漏标。</p>
+<p><strong>为什么一个选增量更新、一个选 SATB</strong>：这和两个收集器各自的内存结构与回收方式是配套的，不是随便挑的。CMS 用标记-清除，不移动对象，它要防的只是「活对象被清掉」——增量更新把新增引用记下来、重新标记时补扫一下就够了，方案简单直接。G1 用 Region 加复制式疏散，要把存活对象搬到别的 Region，它需要保证「并发标记开始那一刻还存活的对象，疏散时一个都不丢」——这正好是 SATB 的快照语义：开始时记下存活快照，之后被覆盖的旧引用统统记录，最终标记按快照补齐。而且 SATB 重扫的对象比增量更新少（只处理被覆盖的旧引用，不用重扫黑色对象的全部引用），和 G1 以 Region 为单位、分批回收的设计更契合。</p>
+<table>
+<thead>
+<tr>
+<th>方案</th>
+<th>针对条件</th>
+<th>记录对象</th>
+<th>屏障</th>
+<th>后续处理</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>CMS 增量更新</td>
+<td>黑指白</td>
+<td>黑色对象</td>
+<td>写后屏障</td>
+<td>重新标记时重扫被记录的区域</td>
+</tr>
+<tr>
+<td>G1 SATB</td>
+<td>灰断白</td>
+<td>被覆盖的旧引用</td>
+<td>写前屏障</td>
+<td>最终标记处理记录并继续追踪引用链</td>
+</tr>
+</tbody></table>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/satb-vs-incremental.png" alt="CMS 增量更新（记录黑色）与 G1 SATB（记录被覆盖旧引用）的处理差异"></p>
+<p>G1 的疏散回收阶段需要通过 STW 保证对象移动及引用更新过程的安全。ZGC 则进一步把对象转移和引用修复放到并发阶段完成，尽可能减少业务线程的停顿。它是如何实现的？下一章讲 ZGC。</p>
+<hr>
+<h2 id="十一、ZGC：并发转移与指针自愈"><a href="#十一、ZGC：并发转移与指针自愈" class="headerlink" title="十一、ZGC：并发转移与指针自愈"></a>十一、ZGC：并发转移与指针自愈</h2><p>下面讲比较新型的 ZGC。它的核心目标是低延迟：通过并发标记和并发转移，把绝大部分回收工作放到用户线程运行期间完成，让 STW 停顿保持在很低的水平，且不随堆容量和存活对象规模线性增长。相比 G1，ZGC 更强调极低的停顿时间，但实际表现仍取决于运行环境、应用负载、JDK 版本和参数配置，不宜用一个固定毫秒数概括。</p>
+<p>先交代版本边界：本章介绍的是早期 ZGC 的核心设计思想，重点是染色指针、读屏障、转移表和并发转移；JDK 21 引入分代 ZGC 后，内部实现进一步演进，本文不展开版本间的差异。</p>
+<p>G1 的 STW 主要卡在哪？它在疏散回收时要移动对象，对象地址会变。假设对象 A 引用对象 C，C 的指针原来在地址 900；回收时要把 C 挪到地址 200，那么所有引用 C 的指针也要从 900 改成 200。</p>
+<p>如果用户线程还在运行、搬家也在运行，用户线程去取 900 就取不到对象，或者搬家进行中、表里的地址还没改，也取不到——并发问题很多。G1 为了解决这类并发问题，在这类阶段用 STW 直接规避。</p>
+<p>ZGC 的优化就在这一块：它不在整个回收过程中长时间暂停业务线程（业务线程即前面各章说的用户线程，本章沿用 ZGC 资料里的叫法），只在几个短暂节点 STW，其余时间清理和业务线程一起运行。</p>
+<p>先看一眼 ZGC 一次完整回收的时间线，后面各节按这个流程展开：</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/zgc-phases.png" alt="早期 ZGC 典型回收周期示意，短暂 STW 点随版本与场景不同"></p>
+<h3 id="11-1-ZGC-的内存结构"><a href="#11-1-ZGC-的内存结构" class="headerlink" title="11.1 ZGC 的内存结构"></a>11.1 ZGC 的内存结构</h3><p>ZGC 使用 ZPage 组织内存，G1 使用 Region。两者内存组织形式不同，但整体思路类似：把堆划分为不同的内存区域，以便进行垃圾回收和对象管理。ZGC 根据对象大小使用不同类型的 ZPage（小 &#x2F; 中 &#x2F; 大三类，按对象尺寸选 Page），这里不展开，简单了解它和 G1 Region 的区别即可。</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/zgc-pages.png" alt="ZGC 的内存结构：按对象大小分类的 ZPage"></p>
+<p>ZGC 同样会通过标记识别存活对象，并通过移动存活对象实现空间回收。和传统标记-整理算法不同，传统做法是在 STW 期间把整块内存中的存活对象统一压缩到一端；ZGC 把对象转移放到并发阶段执行，配合染色指针、读屏障和转移表，在业务线程运行期间完成对象搬迁与引用修复。</p>
+<h3 id="11-2-指针标记位：Mark-0、Mark-1-与-Remapped"><a href="#11-2-指针标记位：Mark-0、Mark-1-与-Remapped" class="headerlink" title="11.2 指针标记位：Mark 0、Mark 1 与 Remapped"></a>11.2 指针标记位：Mark 0、Mark 1 与 Remapped</h3><p>ZGC 同样使用三色标记，但它有一个特殊设计：把标记信息保存在对象引用指针中——这就是染色指针（Colored Pointers）：利用 64 位指针的高位部分存储标记位。主要涉及三种状态：</p>
+<ol>
+<li><strong>Mark 0</strong>：标记当前轮次已经访问过的对象。</li>
+<li><strong>Mark 1</strong>：用于另一轮标记，与 Mark 0 交替使用。</li>
+<li><strong>Remapped</strong>：表示对象引用已经完成重新映射，可以理解为已完成地址重映射。</li>
+</ol>
+<p>Mark 0 和 Mark 1 轮流使用，用于区分不同轮次的标记状态。要分清两个层次：黑、灰、白描述的是对象在标记过程中的逻辑扫描状态；Mark 0 &#x2F; Mark 1 是染色指针里的标记元数据，用来区分布次，二者有关联但不能直接画等号——不能简单认为「指针是 Mark 0」就等于「对象已经扫描完」。先记住这三种状态，结合完整流程就能理解 Remapped 在并发转移阶段为什么重要。</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/zgc-colored-pointers.png" alt="64 位指针高位上的 Mark 0 / Mark 1 / Remapped 标记位"></p>
+<h3 id="11-3-初始标记"><a href="#11-3-初始标记" class="headerlink" title="11.3 初始标记"></a>11.3 初始标记</h3><p>初始标记需要一次短暂的 STW：扫描 GC Roots，处理它们所引用的对象，建立并发标记的起点；假设当前这一轮使用 Mark 0，这些对象指针的标记位同时置为 Mark 0。之后初始标记结束，进入并发标记。</p>
+<h3 id="11-4-并发标记"><a href="#11-4-并发标记" class="headerlink" title="11.4 并发标记"></a>11.4 并发标记</h3><p>并发标记从 GC Roots 开始，沿对象引用链向下遍历：找到一个尚未处理的对象，标灰；扫描它的引用继续向下遍历；引用扫描完成后标黑。同时更新指针标记位——当前轮次用 Mark 0，发现对象标记不是 Mark 0 就更新为 Mark 0。这里 Mark 0 记录的是「该引用在本轮参与过标记处理」，具体的对象扫描进度仍由三色标记流程决定，不代表一定是黑色。</p>
+<p>并发标记期间业务线程会修改引用，ZGC 防漏标的思路和前面 G1 的 SATB 是一路的，抓手是读屏障。业务线程每次从堆里读取一个对象引用，都要经过读屏障：读屏障检查这个引用的标记位——当前轮次是 Mark 0，如果发现它不是 Mark 0，说明这个对象在本轮还没被标记过，而业务线程正好访问到了它，读屏障就顺手把它的标记位更新为 Mark 0，并把这个对象交给 GC 继续扫描它的引用。</p>
+<p>也就是说，业务线程访问对象这个动作本身成了标记工作的一部分：GC 线程扫不到的，业务线程一访问就被读屏障带进本轮标记。并发期间的引用变化不用专门记录再统一补扫，而是「谁访问到谁补标」，漏标就这样被读屏障堵住了。</p>
+<h3 id="11-5-再标记阶段"><a href="#11-5-再标记阶段" class="headerlink" title="11.5 再标记阶段"></a>11.5 再标记阶段</h3><p>再标记（标记结束）也需要一次短暂的 STW，它解决的和 CMS、G1 的重新标记是同一个问题：补齐并发标记期间的遗留，防漏标。遗留从哪来？11.4 说过，并发标记期间读屏障会把业务线程访问到的未标记对象顺手补标并交给 GC 处理；再标记要做的，就是把这些读屏障记录下来的对象和引用补标完成，确保本轮标记结果正确。</p>
+<p>和 CMS 重扫被记录区域、G1 处理 SATB 缓冲区一样，ZGC 处理的是读屏障留下的标记记录——防漏标的套路没有区别，只是记录的载体换成了染色指针。补标的做法：把这些记录下来的对象当作临时的根，从它们出发继续向下扫描引用链，把并发期间没扫完的部分补完。因为绝大部分标记工作已经在并发阶段做完、这些记录对象只是零头，再标记不需要重扫整个堆，停顿通常控制在毫秒级。</p>
+<p>再标记阶段还有两个细节：一是新创建对象的标记状态——再标记之前这段时间里新创建的对象，直接按本轮已参与标记处理对待，标记位记为 Mark 0；二是转移表的相关处理，转移表是什么、在并发转移阶段起什么作用，11.8 展开。</p>
+<h3 id="11-6-并发转移准备"><a href="#11-6-并发转移准备" class="headerlink" title="11.6 并发转移准备"></a>11.6 并发转移准备</h3><p>再标记结束之后进入并发转移准备，和 G1 的处理比较类似：筛选需要回收的区域。GC 根据各内存区域的回收价值，筛选适合清理和转移的 ZPage，确定后续要处理的对象集合。筛选过程中如果发现某个 ZPage 里的对象全部是垃圾，就直接释放这块 ZPage，不需要转移。</p>
+<p>这个阶段主要做两件事：筛选回收价值高的 ZPage、确定转移对象集合；同时准备后续并发转移要用的转移表。</p>
+<h3 id="11-7-初始化转移：为什么还要一次-STW"><a href="#11-7-初始化转移：为什么还要一次-STW" class="headerlink" title="11.7 初始化转移：为什么还要一次 STW"></a>11.7 初始化转移：为什么还要一次 STW</h3><p>初始化转移阶段需要一次 STW，耗时通常比较短，主要处理 GC Roots 以及线程栈等根位置的引用。</p>
+<p>为什么标记完了还要在这里额外 STW？因为后面真正的对象转移阶段是并发的：GC 线程搬对象的同时业务线程继续执行。业务线程持有的某些引用可能还指向对象原来的地址。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">handle</span><span class="params">()</span> &#123;</span><br><span class="line">    <span class="type">Object</span> <span class="variable">local</span> <span class="operator">=</span> field;   <span class="comment">// 局部变量直接保存了对象引用</span></span><br><span class="line">    process(local);         <span class="comment">// ZGC 转移期间，local 里可能还是旧地址</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>堆里的对象引用，业务线程每次从堆中读取都会触发读屏障：屏障先检查引用指向的地址是否有效，发现指向旧地址就顺手修正后再放行（简单说就是「用之前先过一遍检查和修复」，具体流程 11.8 展开），所以堆里的引用靠读屏障就能自愈；但线程栈、寄存器这类根位置也可能直接保存对象引用——比如上面代码里的 <code>local</code>，它已经把对象 A 的地址存在栈上了，GC 把 A 搬到新位置后，<code>local</code> 里还是旧地址，业务线程直接通过旧地址访问就可能访问到已搬迁或已回收的旧内存，而且这种访问不经过堆引用的读取，读屏障拦不到。</p>
+<p>所以 ZGC 需要在并发转移之前，额外用一次 STW 处理 GC Roots 和线程栈中的根引用：检查引用对应对象的状态，必要时完成对象转移，并把引用更新为新地址、设置 Remapped 状态。这个阶段只处理 Roots 和栈中的引用，不转移整个堆，STW 时间短。</p>
+<p>对比一下 G1 为什么不需要这次额外的 STW：G1 的疏散回收本身就是一次完整的 STW，搬对象、更新引用这些事全部在暂停期间一口气做完，根引用自然也在里面处理了——但暂停里要做的事太多，停顿就长。ZGC 把「搬对象 + 改引用」的绝大部分工作放到并发阶段，这次 STW 只处理 Roots 和线程栈里的少量根引用，要做的事非常少。ZGC 的停顿远短于 G1，很大程度上就是因为这里的 STW 干的活少。</p>
+<p>到这里可以把标记状态分成两个阶段看：前面的标记阶段主要通过 Mark 0 &#x2F; Mark 1 记录标记状态；从并发转移准备阶段开始，通过 Remapped 表示引用是否完成重映射。</p>
+<h3 id="11-8-并发转移：读屏障、转移表与指针自愈"><a href="#11-8-并发转移：读屏障、转移表与指针自愈" class="headerlink" title="11.8 并发转移：读屏障、转移表与指针自愈"></a>11.8 并发转移：读屏障、转移表与指针自愈</h3><p>初始化转移结束之后进入 ZGC 最重要的阶段：并发转移。</p>
+<p>G1 在疏散回收时，需要在 STW 阶段完成相关引用更新；ZGC 则不需要在一个较长的 STW 中集中更新整个堆的引用，而是通过根引用处理、并发转移以及读屏障，在对象访问过程中逐步完成引用修复，大幅减少暂停。</p>
+<p><strong>读屏障怎么配合转移</strong>：11.4 说过，业务线程每次读取堆中的对象引用都会触发读屏障，这里检查的是转移状态。已经是 Remapped，说明完成重映射，正常使用；不是，说明引用可能还没重映射、对象可能还在转移中，读屏障进一步处理——先查转移表，看这个对象是否已有转移记录：有，就按记录找到新地址；没有，就尝试参与完成对象转移——多个线程通过转移表和 CAS（Compare-And-Swap，比较并交换的原子指令）协调竞争，保证对象只建立一份有效的转移结果，转移完成后在转移表里记录旧地址与新地址的映射，最后把当前引用更新为新地址、状态置为 Remapped。这样即使业务线程拿到的还是旧地址，也能通过读屏障和转移表找到新地址，避免访问失效内存。</p>
+<p><strong>转移表</strong>（Forwarding Table）记录对象转移前后的地址映射，例如 <code>0x1000 -&gt; 0x8000</code>；它在并发转移准备阶段创建，在并发转移过程中由参与转移的线程协同维护，读屏障根据这些记录找到对象的新地址、修复引用。注意指针本身保存在引用变量里，而不是被引用对象内部——<code>Object a = new Object()</code> 里，对象在堆中，变量 <code>a</code> 保存的是引用，ZGC 处理的是这些引用指向的地址。</p>
+<p><strong>指针自愈</strong>（Pointer Healing）：某个业务线程读到还指向旧地址的引用时，读屏障通过转移表找到新地址并更新当前引用——修复完成，后续再访问这个引用不需要重复查找。相当于业务线程在正常读取对象的过程中顺便完成了引用修复，所以 ZGC 不需要在一次较长的 STW 中集中更新整个堆的引用，而是通过读屏障逐步完成修复；根引用等特殊位置仍在对应阶段处理。</p>
+<p><strong>并发竞争</strong>：如果 GC 线程和业务线程同时发现某个对象还没搬迁，可能同时尝试转移。不能让两个线程各自生成一个新对象，否则会出现不同引用指向不同副本的问题。ZGC 用 CAS 协调：转移时通过转移表记录结果，一个线程转移成功后，另一个线程直接使用表里记录的新地址，不再重复转移。整个过程中 GC 线程正常执行转移，业务线程在读取引用时也可以主动帮忙完成转移和引用修复——这就是 ZGC 并发转移的核心机制。</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/zgc-relocation.png" alt="读屏障 → 查转移表 → CAS 转移 → 引用自愈的完整链路"></p>
+<h3 id="11-9-Mark-0-与-Mark-1-为什么交替使用"><a href="#11-9-Mark-0-与-Mark-1-为什么交替使用" class="headerlink" title="11.9 Mark 0 与 Mark 1 为什么交替使用"></a>11.9 Mark 0 与 Mark 1 为什么交替使用</h3><p>ZGC 的 Mark 0 和 Mark 1 交替使用：这一轮用 Mark 0，下一轮切换到 Mark 1。原因是标记状态需要区分轮次——上一轮被标记过的对象保留 Mark 0，如果下一轮还用 Mark 0，就无法区分「这一轮标记过的」和「上一轮留下的」。切换到 Mark 1 后，只有本轮重新访问的对象会被置为 Mark 1，发现不是 Mark 1 就继续处理。Remapped 则始终表示引用是否完成当前转移要求的重映射——两个维度 11.2 已经交代，这里补的是轮次交替的必要性。</p>
+<p>把整个流程串起来，读屏障在不同阶段检查的是不同的东西。标记阶段，业务线程读到「不是本轮 Mark 0」的引用，读屏障把它补标为 Mark 0——这一步是为了标记存活，保证活对象不漏；转移阶段，对象搬到新地址后，旧引用的标记位不是 Remapped，业务线程再读到这种引用，读屏障就知道它指向的还是旧地址，于是查转移表换成新地址、把标记位置为 Remapped——这一步是为了标记「转移完成、地址有效」。同一个读屏障，前半段盯「是不是本轮的 Mark」，后半段盯「是不是 Remapped」，两个阶段各干各的活。</p>
+<h3 id="11-10-小结"><a href="#11-10-小结" class="headerlink" title="11.10 小结"></a>11.10 小结</h3><p>ZGC 最核心的设计，就是通过染色指针、读屏障、转移表和指针自愈实现对象的并发转移。与 G1 相比，它不需要在一次较长的 STW 中完成所有对象的搬迁和引用更新，而是把这些工作尽可能放到并发阶段完成。整个过程概括：</p>
+<ol>
+<li>初始标记和并发标记确定可达性。</li>
+<li>再标记完成剩余的标记工作和相关引用处理。</li>
+<li>并发转移准备筛选需要回收和搬迁的 ZPage。</li>
+<li>初始化转移用短暂 STW 处理 GC Roots 和线程栈引用。</li>
+<li>并发转移把存活对象搬到新位置。</li>
+<li>读屏障和转移表在对象访问过程中完成引用修复。</li>
+<li>Mark 0 与 Mark 1 交替支持多轮垃圾回收。</li>
+</ol>
+<p>ZGC 把原本集中在 STW 里完成的工作拆分到多个阶段，利用并发执行和指针自愈大幅降低对业务线程的影响，这就是它能做到低延迟的关键。</p>
+<h3 id="11-11-版本脉络"><a href="#11-11-版本脉络" class="headerlink" title="11.11 版本脉络"></a>11.11 版本脉络</h3><p>到这里，本文主线的收集器都出场了。版本默认值的变化用一张表收拢，方便按 JDK 版本对号入座：</p>
+<table>
+<thead>
+<tr>
+<th>JDK 版本</th>
+<th>变化</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>JDK 8</td>
+<td>默认 Parallel Scavenge + Parallel Old</td>
+</tr>
+<tr>
+<td>JDK 9</td>
+<td>G1 成为默认收集器；CMS 标记为废弃</td>
+</tr>
+<tr>
+<td>JDK 11</td>
+<td>ZGC 以实验特性引入</td>
+</tr>
+<tr>
+<td>JDK 12</td>
+<td>Shenandoah 以实验特性引入</td>
+</tr>
+<tr>
+<td>JDK 14</td>
+<td>移除 CMS</td>
+</tr>
+<tr>
+<td>JDK 15</td>
+<td>ZGC 转正</td>
+</tr>
+<tr>
+<td>JDK 21</td>
+<td>引入分代 ZGC（实验性特性，需通过参数启用；ZGC 仍非默认收集器）</td>
+</tr>
+<tr>
+<td>JDK 23</td>
+<td>分代模式成为 ZGC 的默认（G1 仍为默认收集器）</td>
+</tr>
+</tbody></table>
+<p>还剩一条同类路线 Shenandoah，下一章简单交代。</p>
+<hr>
+<h2 id="十二、Shenandoah：另一条并发整理路线（简讲）"><a href="#十二、Shenandoah：另一条并发整理路线（简讲）" class="headerlink" title="十二、Shenandoah：另一条并发整理路线（简讲）"></a>十二、Shenandoah：另一条并发整理路线（简讲）</h2><p>讲完 ZGC，还有一条同类路线值得知道名字：Shenandoah。它和 G1 一样基于 Region 组织内存，目标是低停顿的并发整理——和 ZGC 一样，把对象移动放到并发阶段做。</p>
+<p>实现并发的关键叫「Brooks 转发指针」：在对象布局里加一个字段（通常位于对象头），平时指向对象自己；对象搬家后，旧对象原地不动，把这个字段改成指向新位置，旧引用通过它转发到新对象。配合读写屏障，业务线程访问对象时经过转发指针拿到新地址，GC 线程搬对象期间旧引用也不会读到失效内存——思路和 ZGC 的转移表类似，只是 ZGC 把转发信息存在指针标记位里（染色指针），Shenandoah 存在对象头字段里。</p>
+<p><img src="/img/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/shenandoah-brooks.png" alt="Brooks 转发指针：对象搬家后旧引用经它转发到新位置"></p>
+<p>它由 Red Hat 主导，JDK 12 以实验特性引入，本文不展开。至此收集器的演进讲完。</p>
+<hr>
+<h2 id="十三、总结"><a href="#十三、总结" class="headerlink" title="十三、总结"></a>十三、总结</h2><p>回到开头的问题：服务为什么隔一会儿卡一下？因为 GC 要暂停线程做清理，而清理背后是分配、判死、算法、收集器这一整条链。</p>
+<ul>
+<li><strong>分配与流转</strong>：普通对象优先在 Eden（通常经 TLAB）分配，空间不足按「Young GC → Survivor → 晋升老年代 → Full GC → OOM」的兜底链处理；熬过年龄阈值或动态年龄判定的对象晋升老年代，超过 <code>-XX:PretenureSizeThreshold</code> 大对象阈值（默认未启用）的对象可在老年代直接分配。</li>
+<li><strong>死亡判定</strong>：主流 JVM 不用引用计数（循环引用清不掉），用可达性分析——从 GC Roots 出发，不可达的对象才具备回收资格；如果对象重写了 finalize 且尚未执行过，还可能经历一次终结处理，存在通过重新建立引用关系逃过本次回收的机会。</li>
+<li><strong>清理算法</strong>：标记-清除产生碎片，标记-复制无碎片但牺牲一半内存、适合存活少的新生代，标记-整理移动对象、适合回收频率低的老年代。</li>
+<li><strong>收集器</strong>：Serial 单线程；ParNew、Parallel 并行化但没解决停顿；CMS 用并发标记-清除换低停顿，死于碎片、并发模式失败与维护成本；G1 用 Region 和分批回收做可预测停顿；ZGC 用染色指针和读屏障让 STW 保持极短且不随堆规模增长。</li>
+</ul>
+<p>一句话记住：<strong>分配决定对象在哪，可达性决定它死不死，算法决定怎么清，收集器作为这些算法的具体实现，决定你愿意为停顿付出什么代价。</strong></p>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://LI-S-H.github.io">青山木</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://li-s-h.github.io/2026/12/07/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/">https://li-s-h.github.io/2026/12/07/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://LI-S-H.github.io" target="_blank">青山木</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/Java/">Java</a><a class="post-meta__tags" href="/tags/JVM/">JVM</a><a class="post-meta__tags" href="/tags/%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6/">垃圾回收</a><a class="post-meta__tags" href="/tags/CMS/">CMS</a><a class="post-meta__tags" href="/tags/G1/">G1</a><a class="post-meta__tags" href="/tags/ZGC/">ZGC</a></div><div class="post-share"><div class="social-share" data-image="/img/title-picture/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B.jpg" data-sites="facebook,x,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related full-width" href="/2026/12/05/JVM%20%E7%B1%BB%E5%8A%A0%E8%BD%BD%E5%85%A8%E8%A7%A3%EF%BC%9AClass%20%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E3%80%81%E5%8A%A0%E8%BD%BD%E9%93%BE%E6%8E%A5%E5%88%9D%E5%A7%8B%E5%8C%96%E4%B8%8E%E5%8F%8C%E4%BA%B2%E5%A7%94%E6%B4%BE/" title="JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派"><img class="cover" src="/img/title-picture/JVM%20%E7%B1%BB%E5%8A%A0%E8%BD%BD%E5%85%A8%E8%A7%A3%EF%BC%9AClass%20%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E3%80%81%E5%8A%A0%E8%BD%BD%E9%93%BE%E6%8E%A5%E5%88%9D%E5%A7%8B%E5%8C%96%E4%B8%8E%E5%8F%8C%E4%BA%B2%E5%A7%94%E6%B4%BE.png" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派</div></div><div class="info-2"><div class="info-item-1">从 Class 文件的魔数、常量池、字段表和方法表出发，拆解加载、验证、准备、解析、初始化的完整过程，再讲清双亲委派、SPI 与 Tomcat 的类隔离，最后用一个 OrderDemo 的字节码把整个加载流程串起来。</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/2026/12/05/JVM%20%E7%B1%BB%E5%8A%A0%E8%BD%BD%E5%85%A8%E8%A7%A3%EF%BC%9AClass%20%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E3%80%81%E5%8A%A0%E8%BD%BD%E9%93%BE%E6%8E%A5%E5%88%9D%E5%A7%8B%E5%8C%96%E4%B8%8E%E5%8F%8C%E4%BA%B2%E5%A7%94%E6%B4%BE/" title="JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派"><img class="cover" src="/img/title-picture/JVM%20%E7%B1%BB%E5%8A%A0%E8%BD%BD%E5%85%A8%E8%A7%A3%EF%BC%9AClass%20%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E3%80%81%E5%8A%A0%E8%BD%BD%E9%93%BE%E6%8E%A5%E5%88%9D%E5%A7%8B%E5%8C%96%E4%B8%8E%E5%8F%8C%E4%BA%B2%E5%A7%94%E6%B4%BE.png" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-05</div><div class="info-item-2">JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派</div></div><div class="info-2"><div class="info-item-1">从 Class 文件的魔数、常量池、字段表和方法表出发，拆解加载、验证、准备、解析、初始化的完整过程，再讲清双亲委派、SPI 与 Tomcat 的类隔离，最后用一个 OrderDemo 的字节码把整个加载流程串起来。</div></div></div></a><a class="pagination-related" href="/2026/12/03/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/" title="JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错"><img class="cover" src="/img/title-picture/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-03</div><div class="info-item-2">JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错</div></div><div class="info-2"><div class="info-item-1">从一个 new 出发，讲清运行时数据区为什么按线程共享和私有划分、堆与元空间各存什么、对象头和栈帧怎么组成、直接内存落在哪，并用一个 main 方法把这些内存区域串起来。</div></div></div></a><a class="pagination-related" href="/2026/10/15/%E4%B8%80%E6%96%87%E6%90%9E%E6%87%82%20Spring%20AI%20Alibaba%20Graph%EF%BC%9A%E7%8A%B6%E6%80%81%E9%A9%B1%E5%8A%A8%E7%9A%84%20AI%20Agent%20%E7%BC%96%E6%8E%92%E5%BC%95%E6%93%8E/" title="一文搞懂 Spring AI Alibaba Graph：状态驱动的 AI Agent 编排引擎"><img class="cover" src="/img/title-picture/%E4%B8%80%E6%96%87%E6%90%9E%E6%87%82%20Spring%20AI%20Alibaba%20Graph%EF%BC%9A%E7%8A%B6%E6%80%81%E9%A9%B1%E5%8A%A8%E7%9A%84%20AI%20Agent%20%E7%BC%96%E6%8E%92%E5%BC%95%E6%93%8E.png" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-10-15</div><div class="info-item-2">一文搞懂 Spring AI Alibaba Graph：状态驱动的 AI Agent 编排引擎</div></div><div class="info-2"><div class="info-item-1">从 ReAct 快速入门到核心概念拆解，讲透 Spring AI Alibaba Graph 状态驱动的图编排引擎：OverAllState、NodeAction、条件边与 Dispatcher、并行扇出扇入、Checkpoint 持久化与中断恢复（HITL），附完整装配示例与避坑清单。</div></div></div></a><a class="pagination-related" href="/2026/11/05/Java%20%E6%82%B2%E8%A7%82%E9%94%81%E4%B8%8E%E4%B9%90%E8%A7%82%E9%94%81%EF%BC%9A%E4%BB%8E%E6%A6%82%E5%BF%B5%E5%88%B0%20synchronized%E3%80%81CAS%20%E7%9A%84%E5%AE%9E%E7%8E%B0%E3%80%81%E4%BC%98%E5%8C%96%E4%B8%8E%E9%80%89%E5%9E%8B/" title="Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型"><img class="cover" src="/img/title-picture/Java%20%E6%82%B2%E8%A7%82%E9%94%81%E4%B8%8E%E4%B9%90%E8%A7%82%E9%94%81%EF%BC%9A%E4%BB%8E%E6%A6%82%E5%BF%B5%E5%88%B0%20synchronized%E3%80%81CAS%20%E7%9A%84%E5%AE%9E%E7%8E%B0%E3%80%81%E4%BC%98%E5%8C%96%E4%B8%8E%E9%80%89%E5%9E%8B.png" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-11-05</div><div class="info-item-2">Java 悲观锁与乐观锁：从概念到 synchronized、CAS 的实现、优化与选型</div></div><div class="info-2"><div class="info-item-1">一段 i++ 代码引发的丢失更新，引出两条解决路线。本文先讲清问题的本质，再把悲观锁落到 synchronized 的对象头与 monitor，把乐观锁落到 CAS、版本号与 Atomic 原子类，最后讨论锁升级、自旋、阻塞排队与选型。</div></div></div></a><a class="pagination-related" href="/2026/10/16/Java%20%E5%B9%B6%E5%8F%91%E5%9F%BA%E7%A1%80%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%E8%BF%9B%E7%A8%8B%E4%B8%8E%E7%BA%BF%E7%A8%8B%E5%88%B0%E5%A4%9A%E7%BA%BF%E7%A8%8B%E3%80%81%E7%BA%BF%E7%A8%8B%E5%AE%89%E5%85%A8%E4%B8%8E%E6%AD%BB%E9%94%81/" title="Java 并发基础全解：从进程与线程到多线程、线程安全与死锁"><img class="cover" src="/img/title-picture/Java%20%E5%B9%B6%E5%8F%91%E5%9F%BA%E7%A1%80%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%E8%BF%9B%E7%A8%8B%E4%B8%8E%E7%BA%BF%E7%A8%8B%E5%88%B0%E5%A4%9A%E7%BA%BF%E7%A8%8B%E3%80%81%E7%BA%BF%E7%A8%8B%E5%AE%89%E5%85%A8%E4%B8%8E%E6%AD%BB%E9%94%81.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-10-16</div><div class="info-item-2">Java 并发基础全解：从进程与线程到多线程、线程安全与死锁</div></div><div class="info-2"><div class="info-item-1">并发是一座楼，地基是"进程与线程"。本文按"先概念、后原理、再问题"的顺序，从进程与线程是什么讲起，逐层拆开线程私有/共享的资源、Java 线程与操作系统线程的映射、并发与并行、多线程的收益与代价，直到线程生命周期、上下文切换、线程安全与死锁，配全流程图、状态转换表与可运行代码。</div></div></div></a><a class="pagination-related" href="/2026/11/30/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/" title="ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取"><img class="cover" src="/img/title-picture/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-11-30</div><div class="info-item-2">ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取</div></div><div class="info-2"><div class="info-item-1">从「一次请求的上下文该放在哪」讲起，说清 ThreadLocal 为什么把 key 和 value 的位置反过来、开放寻址怎么探测、内存泄漏要满足哪两个条件、JDK 的三层清理机制各自扫多大范围，再接到线程池的运行机制与参数估算、拒绝策略兜底，最后落到 Future 拿结果的坑和 CompletableFuture 补了哪五块。</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/%E5%A4%B4%E5%83%8F.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">青山木</div><div class="author-info-description">正在学习Java后端开发＋智能体开发，希望能与大家多多交流</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">127</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">323</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">9</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/LI-S-H"><i class="fab fa-github"></i><span>Follow Me</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/LI-S-H" target="_blank" title="Github"><i class="fab fa-github" style="color: #24292e;"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">欢迎来到我的博客，记录学习与成长的点滴。</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E5%A0%86%E7%9A%84%E7%A9%BA%E9%97%B4%E7%BB%93%E6%9E%84%EF%BC%9A%E6%B0%B8%E4%B9%85%E4%BB%A3%E7%9A%84%E6%B6%88%E5%A4%B1%E4%B8%8E%E6%96%B0%E7%94%9F%E4%BB%A3%E3%80%81%E8%80%81%E5%B9%B4%E4%BB%A3"><span class="toc-text">一、堆的空间结构：永久代的消失与新生代、老年代</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-1-JDK-7-8-%E7%9A%84%E4%B8%A4%E6%AC%A1%E5%8F%98%E5%8C%96"><span class="toc-text">1.1 JDK 7 &#x2F; 8 的两次变化</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-2-%E6%96%B0%E7%94%9F%E4%BB%A3%E4%B8%8E%E8%80%81%E5%B9%B4%E4%BB%A3"><span class="toc-text">1.2 新生代与老年代</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-3-%E4%B8%BA%E4%BB%80%E4%B9%88%E8%BF%99%E6%A0%B7%E5%8C%BA%E5%88%86"><span class="toc-text">1.3 为什么这样区分</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E5%AF%B9%E8%B1%A1%E7%9A%84%E5%88%86%E9%85%8D%E8%B7%AF%E5%BE%84%EF%BC%9A%E4%BB%8E-Eden-%E5%88%B0-OOM-%E7%9A%84%E5%85%9C%E5%BA%95%E9%93%BE"><span class="toc-text">二、对象的分配路径：从 Eden 到 OOM 的兜底链</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#2-1-%E6%99%AE%E9%80%9A%E5%AF%B9%E8%B1%A1%E7%9A%84%E4%B8%BB%E8%B7%AF%E5%BE%84%E4%B8%8E%E5%85%9C%E5%BA%95%E9%93%BE"><span class="toc-text">2.1 普通对象的主路径与兜底链</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-2-%E5%A4%A7%E5%AF%B9%E8%B1%A1%E9%A2%84%E5%88%86%E9%85%8D%EF%BC%9A%E7%9B%B4%E5%85%A5%E8%80%81%E5%B9%B4%E4%BB%A3%E7%9A%84%E6%9D%A1%E4%BB%B6"><span class="toc-text">2.2 大对象预分配：直入老年代的条件</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E5%AF%B9%E8%B1%A1%E7%9A%84%E6%B5%81%E8%BD%AC%EF%BC%9ASurvivor-%E8%BD%AE%E6%8D%A2%E4%B8%8E%E5%B9%B4%E9%BE%84%E6%99%8B%E5%8D%87"><span class="toc-text">三、对象的流转：Survivor 轮换与年龄晋升</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#3-1-%E4%B8%80%E6%AC%A1-Young-GC-%E5%90%8E%E5%8F%91%E7%94%9F%E4%BB%80%E4%B9%88"><span class="toc-text">3.1 一次 Young GC 后发生什么</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-2-%E5%B9%B4%E9%BE%84%E9%98%88%E5%80%BC%E4%B8%8E%E5%8A%A8%E6%80%81%E5%B9%B4%E9%BE%84%E5%88%A4%E5%AE%9A"><span class="toc-text">3.2 年龄阈值与动态年龄判定</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81GC-%E7%9A%84%E5%88%86%E7%B1%BB%E4%B8%8E%E7%A9%BA%E9%97%B4%E5%88%86%E9%85%8D%E6%8B%85%E4%BF%9D"><span class="toc-text">四、GC 的分类与空间分配担保</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#4-1-GC-%E6%9C%89%E5%93%AA%E5%87%A0%E7%A7%8D"><span class="toc-text">4.1 GC 有哪几种</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-2-%E7%A9%BA%E9%97%B4%E5%88%86%E9%85%8D%E6%8B%85%E4%BF%9D%EF%BC%9A%E6%97%A9%E6%9C%9F%E8%A7%84%E5%88%99%E4%B8%8E-JDK-8-%E7%9A%84%E7%AE%80%E5%8C%96"><span class="toc-text">4.2 空间分配担保：早期规则与 JDK 8 的简化</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E5%88%A4%E6%96%AD%E5%AF%B9%E8%B1%A1%E6%AD%BB%E4%BA%A1%EF%BC%9A%E5%BC%95%E7%94%A8%E8%AE%A1%E6%95%B0%E6%B3%95%E4%B8%8E%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90"><span class="toc-text">五、判断对象死亡：引用计数法与可达性分析</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#5-1-%E5%BC%95%E7%94%A8%E8%AE%A1%E6%95%B0%E6%B3%95%EF%BC%9A%E4%B8%BA%E4%BB%80%E4%B9%88%E4%B8%8D%E7%94%A8"><span class="toc-text">5.1 引用计数法：为什么不用</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-2-%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%E4%B8%8E-GC-Roots"><span class="toc-text">5.2 可达性分析与 GC Roots</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-3-%E4%B8%A4%E6%AC%A1%E6%A0%87%E8%AE%B0%E4%B8%8E-finalize"><span class="toc-text">5.3 两次标记与 finalize</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-4-%E4%B8%80%E4%B8%AA-Demo%EF%BC%9A%E5%AE%8C%E6%95%B4%E7%9A%84%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%A4%E6%96%AD"><span class="toc-text">5.4 一个 Demo：完整的可达性判断</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E5%9B%9B%E7%A7%8D%E5%BC%95%E7%94%A8%E5%BC%BA%E5%BA%A6"><span class="toc-text">六、四种引用强度</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#6-1-%E5%BC%BA%E5%BC%95%E7%94%A8"><span class="toc-text">6.1 强引用</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-2-%E8%BD%AF%E5%BC%95%E7%94%A8"><span class="toc-text">6.2 软引用</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-3-%E5%BC%B1%E5%BC%95%E7%94%A8"><span class="toc-text">6.3 弱引用</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-4-%E8%99%9A%E5%BC%95%E7%94%A8"><span class="toc-text">6.4 虚引用</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E5%9E%83%E5%9C%BE%E6%94%B6%E9%9B%86%E7%AE%97%E6%B3%95%EF%BC%9A%E4%B8%89%E7%A7%8D%E6%B8%85%E7%90%86%E6%96%B9%E5%BC%8F"><span class="toc-text">七、垃圾收集算法：三种清理方式</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#7-1-%E6%A0%87%E8%AE%B0-%E6%B8%85%E9%99%A4%E7%AE%97%E6%B3%95"><span class="toc-text">7.1 标记-清除算法</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-2-%E6%A0%87%E8%AE%B0-%E5%A4%8D%E5%88%B6%E7%AE%97%E6%B3%95"><span class="toc-text">7.2 标记-复制算法</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-3-%E6%A0%87%E8%AE%B0-%E6%95%B4%E7%90%86%E7%AE%97%E6%B3%95"><span class="toc-text">7.3 标记-整理算法</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AB%E3%80%81%E7%BB%8F%E5%85%B8%E6%94%B6%E9%9B%86%E5%99%A8%EF%BC%9ASerial%E3%80%81ParNew-%E4%B8%8E-Parallel"><span class="toc-text">八、经典收集器：Serial、ParNew 与 Parallel</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#8-1-STW%EF%BC%9A%E6%94%B6%E9%9B%86%E5%99%A8%E5%85%B1%E5%90%8C%E7%9A%84%E8%B5%B7%E7%82%B9"><span class="toc-text">8.1 STW：收集器共同的起点</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#8-2-Serial-%E4%B8%8E-Serial-Old"><span class="toc-text">8.2 Serial 与 Serial Old</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#8-3-ParNew"><span class="toc-text">8.3 ParNew</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#8-4-Parallel-Scavenge-%E4%B8%8E-Parallel-Old"><span class="toc-text">8.4 Parallel Scavenge 与 Parallel Old</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B9%9D%E3%80%81CMS%EF%BC%9A%E7%AC%AC%E4%B8%80%E4%BB%A3%E4%BD%8E%E5%81%9C%E9%A1%BF%E6%94%B6%E9%9B%86%E5%99%A8"><span class="toc-text">九、CMS：第一代低停顿收集器</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#9-1-%E5%89%8D%E7%BD%AE%E7%9F%A5%E8%AF%86%EF%BC%9A%E4%B8%89%E8%89%B2%E6%A0%87%E8%AE%B0%E7%AE%97%E6%B3%95"><span class="toc-text">9.1 前置知识：三色标记算法</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#9-2-%E6%95%B4%E4%BD%93%E6%B5%81%E7%A8%8B"><span class="toc-text">9.2 整体流程</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#9-3-%E4%BC%98%E7%82%B9%E3%80%81%E7%BC%BA%E7%82%B9%E4%B8%8E%E9%80%80%E5%9C%BA"><span class="toc-text">9.3 优点、缺点与退场</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%8D%81%E3%80%81G1%EF%BC%9ARegion-%E5%8C%96%E4%B8%8E%E5%8F%AF%E9%A2%84%E6%B5%8B%E5%81%9C%E9%A1%BF"><span class="toc-text">十、G1：Region 化与可预测停顿</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#10-1-G1-%E7%9A%84%E7%89%B9%E7%82%B9"><span class="toc-text">10.1 G1 的特点</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#10-2-Region%EF%BC%9A%E9%80%BB%E8%BE%91%E5%88%86%E4%BB%A3%EF%BC%8C%E7%89%A9%E7%90%86%E5%88%86%E5%9D%97"><span class="toc-text">10.2 Region：逻辑分代，物理分块</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#10-3-%E8%BF%90%E8%A1%8C%E6%B5%81%E7%A8%8B"><span class="toc-text">10.3 运行流程</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#10-4-%E6%BC%8F%E6%A0%87%E7%9A%84%E4%B8%A4%E4%B8%AA%E6%9D%A1%E4%BB%B6"><span class="toc-text">10.4 漏标的两个条件</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%8D%81%E4%B8%80%E3%80%81ZGC%EF%BC%9A%E5%B9%B6%E5%8F%91%E8%BD%AC%E7%A7%BB%E4%B8%8E%E6%8C%87%E9%92%88%E8%87%AA%E6%84%88"><span class="toc-text">十一、ZGC：并发转移与指针自愈</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#11-1-ZGC-%E7%9A%84%E5%86%85%E5%AD%98%E7%BB%93%E6%9E%84"><span class="toc-text">11.1 ZGC 的内存结构</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#11-2-%E6%8C%87%E9%92%88%E6%A0%87%E8%AE%B0%E4%BD%8D%EF%BC%9AMark-0%E3%80%81Mark-1-%E4%B8%8E-Remapped"><span class="toc-text">11.2 指针标记位：Mark 0、Mark 1 与 Remapped</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#11-3-%E5%88%9D%E5%A7%8B%E6%A0%87%E8%AE%B0"><span class="toc-text">11.3 初始标记</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#11-4-%E5%B9%B6%E5%8F%91%E6%A0%87%E8%AE%B0"><span class="toc-text">11.4 并发标记</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#11-5-%E5%86%8D%E6%A0%87%E8%AE%B0%E9%98%B6%E6%AE%B5"><span class="toc-text">11.5 再标记阶段</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#11-6-%E5%B9%B6%E5%8F%91%E8%BD%AC%E7%A7%BB%E5%87%86%E5%A4%87"><span class="toc-text">11.6 并发转移准备</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#11-7-%E5%88%9D%E5%A7%8B%E5%8C%96%E8%BD%AC%E7%A7%BB%EF%BC%9A%E4%B8%BA%E4%BB%80%E4%B9%88%E8%BF%98%E8%A6%81%E4%B8%80%E6%AC%A1-STW"><span class="toc-text">11.7 初始化转移：为什么还要一次 STW</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#11-8-%E5%B9%B6%E5%8F%91%E8%BD%AC%E7%A7%BB%EF%BC%9A%E8%AF%BB%E5%B1%8F%E9%9A%9C%E3%80%81%E8%BD%AC%E7%A7%BB%E8%A1%A8%E4%B8%8E%E6%8C%87%E9%92%88%E8%87%AA%E6%84%88"><span class="toc-text">11.8 并发转移：读屏障、转移表与指针自愈</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#11-9-Mark-0-%E4%B8%8E-Mark-1-%E4%B8%BA%E4%BB%80%E4%B9%88%E4%BA%A4%E6%9B%BF%E4%BD%BF%E7%94%A8"><span class="toc-text">11.9 Mark 0 与 Mark 1 为什么交替使用</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#11-10-%E5%B0%8F%E7%BB%93"><span class="toc-text">11.10 小结</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#11-11-%E7%89%88%E6%9C%AC%E8%84%89%E7%BB%9C"><span class="toc-text">11.11 版本脉络</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%8D%81%E4%BA%8C%E3%80%81Shenandoah%EF%BC%9A%E5%8F%A6%E4%B8%80%E6%9D%A1%E5%B9%B6%E5%8F%91%E6%95%B4%E7%90%86%E8%B7%AF%E7%BA%BF%EF%BC%88%E7%AE%80%E8%AE%B2%EF%BC%89"><span class="toc-text">十二、Shenandoah：另一条并发整理路线（简讲）</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%8D%81%E4%B8%89%E3%80%81%E6%80%BB%E7%BB%93"><span class="toc-text">十三、总结</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/2026/12/07/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/" title="JVM 垃圾回收全解：从 Eden 分配到可达性分析，再到 CMS、G1、ZGC 的收集器演进"><img src="/img/title-picture/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="JVM 垃圾回收全解：从 Eden 分配到可达性分析，再到 CMS、G1、ZGC 的收集器演进"/></a><div class="content"><a class="title" href="/2026/12/07/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/" title="JVM 垃圾回收全解：从 Eden 分配到可达性分析，再到 CMS、G1、ZGC 的收集器演进">JVM 垃圾回收全解：从 Eden 分配到可达性分析，再到 CMS、G1、ZGC 的收集器演进</a><time datetime="2026-12-07T02:00:00.000Z" title="发表于 2026-12-07 10:00:00">2026-12-07</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/12/05/JVM%20%E7%B1%BB%E5%8A%A0%E8%BD%BD%E5%85%A8%E8%A7%A3%EF%BC%9AClass%20%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E3%80%81%E5%8A%A0%E8%BD%BD%E9%93%BE%E6%8E%A5%E5%88%9D%E5%A7%8B%E5%8C%96%E4%B8%8E%E5%8F%8C%E4%BA%B2%E5%A7%94%E6%B4%BE/" title="JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派"><img src="/img/title-picture/JVM%20%E7%B1%BB%E5%8A%A0%E8%BD%BD%E5%85%A8%E8%A7%A3%EF%BC%9AClass%20%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E3%80%81%E5%8A%A0%E8%BD%BD%E9%93%BE%E6%8E%A5%E5%88%9D%E5%A7%8B%E5%8C%96%E4%B8%8E%E5%8F%8C%E4%BA%B2%E5%A7%94%E6%B4%BE.png" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派"/></a><div class="content"><a class="title" href="/2026/12/05/JVM%20%E7%B1%BB%E5%8A%A0%E8%BD%BD%E5%85%A8%E8%A7%A3%EF%BC%9AClass%20%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E3%80%81%E5%8A%A0%E8%BD%BD%E9%93%BE%E6%8E%A5%E5%88%9D%E5%A7%8B%E5%8C%96%E4%B8%8E%E5%8F%8C%E4%BA%B2%E5%A7%94%E6%B4%BE/" title="JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派">JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派</a><time datetime="2026-12-05T02:00:00.000Z" title="发表于 2026-12-05 10:00:00">2026-12-05</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/12/03/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/" title="JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错"><img src="/img/title-picture/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错"/></a><div class="content"><a class="title" href="/2026/12/03/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/" title="JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错">JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错</a><time datetime="2026-12-03T02:00:00.000Z" title="发表于 2026-12-03 10:00:00">2026-12-03</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/30/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/" title="ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取"><img src="/img/title-picture/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取"/></a><div class="content"><a class="title" href="/2026/11/30/ThreadLocal%20%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%B1%A0%EF%BC%9A%E7%BA%BF%E7%A8%8B%E7%BA%A7%E4%BD%9C%E7%94%A8%E5%9F%9F%E3%80%81%E7%BA%BF%E7%A8%8B%E5%A4%8D%E7%94%A8%E4%B8%8E%E5%BC%82%E6%AD%A5%E7%BB%93%E6%9E%9C%E8%8E%B7%E5%8F%96/" title="ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取">ThreadLocal 与线程池：线程级作用域、线程复用与异步结果获取</a><time datetime="2026-11-30T13:00:00.000Z" title="发表于 2026-11-30 21:00:00">2026-11-30</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/25/Java%20%E5%B9%B6%E5%8F%91%EF%BC%9AAQS%20%E5%90%8C%E6%AD%A5%E5%99%A8%E6%A1%86%E6%9E%B6%E5%8E%9F%E7%90%86%E4%B8%8E%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90%EF%BC%88JDK%208%EF%BC%89/" title="Java 并发：AQS 同步器框架原理与源码分析（JDK 8）"><img src="/img/title-picture/Java%20%E5%B9%B6%E5%8F%91%EF%BC%9AAQS%20%E5%90%8C%E6%AD%A5%E5%99%A8%E6%A1%86%E6%9E%B6%E5%8E%9F%E7%90%86%E4%B8%8E%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90%EF%BC%88JDK%208%EF%BC%89.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Java 并发：AQS 同步器框架原理与源码分析（JDK 8）"/></a><div class="content"><a class="title" href="/2026/11/25/Java%20%E5%B9%B6%E5%8F%91%EF%BC%9AAQS%20%E5%90%8C%E6%AD%A5%E5%99%A8%E6%A1%86%E6%9E%B6%E5%8E%9F%E7%90%86%E4%B8%8E%E6%BA%90%E7%A0%81%E5%88%86%E6%9E%90%EF%BC%88JDK%208%EF%BC%89/" title="Java 并发：AQS 同步器框架原理与源码分析（JDK 8）">Java 并发：AQS 同步器框架原理与源码分析（JDK 8）</a><time datetime="2026-11-25T15:00:00.000Z" title="发表于 2026-11-25 23:00:00">2026-11-25</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2025 - 2026 By 青山木</span><span class="framework-info"><span>框架 </span><a target="_blank" rel="noopener" href="https://hexo.io">Hexo 7.3.0</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly 5.5.4</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.5.4"></script><script src="/js/main.js?v=5.5.4"></script><div class="js-pjax"></div><script>
+(function() {
+  /* 仅在首页标题上方插入头像 */
+  if (window.location.pathname !== '/' && !window.location.pathname.endsWith('/index.html')) return;
+  var siteTitle = document.getElementById('site-title');
+  if (siteTitle) {
+    var avatar = document.createElement('img');
+    avatar.src = '/img/头像.jpg';
+    avatar.alt = 'avatar';
+    avatar.className = 'avatar-img';
+    siteTitle.parentNode.insertBefore(avatar, siteTitle);
+  }
+})();
+</script>
+<script>
+(function() {
+  // 目录同步参数：150ms 观察器防抖 + 主题 resize 监听 200ms 节流，
+  // 260ms 后再重算高亮；68px = 导航栏 60px + 8px 间距。
+  var TOC_RESIZE_DEBOUNCE = 150;
+  var TOC_SYNC_DELAY = 260;
+  var TOC_NAV_GAP = 8;
+  var MERMAID_WAIT_TIMEOUT = 3000;
+  var IMAGE_WAIT_TIMEOUT = 1200;
+  var TOC_FOLLOW_TIMEOUT = 5000;
+  // 点击目录后的目标标题；图片继续加载导致布局变化时用它重新对齐。
+  var tocPendingTarget = null;
+
+  function initMermaid() {
+    if (window.mermaid) return Promise.resolve();
+    return new Promise(function(resolve, reject) {
+      var script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js';
+      script.onload = function() {
+        mermaid.initialize({
+          startOnLoad: false,
+          // 图表主题固定，避免站点深浅色切换时重新解析整篇文章的所有 Mermaid 图。
+          theme: 'dark',
+          securityLevel: 'loose'
+        });
+        resolve();
+      };
+      script.onerror = reject;
+      document.head.appendChild(script);
+    });
+  }
+
+  // Mermaid 会异步改变文章高度；目录跳转必须等所有图表完成布局后再读取标题位置。
+  window.mermaidReady = Promise.resolve();
+  var renderSequence = 0;
+
+  function waitForStableLayout() {
+    return new Promise(function(resolve) {
+      requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+          // 让 SVG 内的 foreignObject 完成一次实际布局，再刷新 Butterfly 的标题位置缓存。
+          setTimeout(resolve, 50);
+        });
+      });
+    });
+  }
+
+  // Mermaid CDN 或 render 卡住时不能无限等待，超时后按当前实时坐标跳转。
+  function waitForMermaid() {
+    var ready = window.mermaidReady || Promise.resolve();
+    return Promise.race([
+      ready,
+      new Promise(function(resolve) {
+        setTimeout(resolve, MERMAID_WAIT_TIMEOUT);
+      })
+    ]).catch(function() {});
+  }
+
+  // 等待目标标题上方尚未加载完成的图片，避免点击后图片撑开导致落点漂移。
+  function waitForImagesAbove(heading, timeout) {
+    var headingTop = heading.getBoundingClientRect().top + window.scrollY;
+    var pending = Array.prototype.filter.call(
+      document.querySelectorAll('#article-container img'),
+      function(img) {
+        return !(img.complete && img.naturalHeight > 0) &&
+          (img.getBoundingClientRect().top + window.scrollY) < headingTop;
+      }
+    );
+    if (pending.length === 0) return Promise.resolve();
+
+    return new Promise(function(resolve) {
+      var finished = false;
+      var remaining = pending.length;
+      var timer = setTimeout(done, timeout);
+
+      function done() {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        resolve();
+      }
+
+      pending.forEach(function(img) {
+        function onDone() {
+          img.removeEventListener('load', onDone);
+          img.removeEventListener('error', onDone);
+          if (--remaining === 0) done();
+        }
+        img.addEventListener('load', onDone);
+        img.addEventListener('error', onDone);
+      });
+    });
+  }
+
+  function showMermaidSource(pre) {
+    pre.hidden = false;
+    pre.style.display = 'block';
+    pre.style.color = '#d32f2f';
+    pre.style.whiteSpace = 'pre-wrap';
+    pre.style.fontSize = '13px';
+  }
+
+  // Butterfly 只在 resize 时重新缓存标题坐标。图片、字体、图表等异步内容
+  // 加载后会改变正文高度，缓存不刷新就会导致右侧目录高亮与正文标题错位。
+  var tocSyncTimer = 0;
+  function refreshTocPositions() {
+    // 触发主题重新缓存标题坐标（其 resize 监听带 200ms 节流）。
+    window.dispatchEvent(new Event('resize'));
+    // 不补发合成 scroll：主题的 scroll 监听会把“静止时的合成事件”误判为
+    // 向上滚动，导致固定导航栏突然滑出。这里直接按实时坐标更新高亮。
+    clearTimeout(tocSyncTimer);
+    tocSyncTimer = setTimeout(function() {
+      syncTocActive();
+      followPendingTocTarget();
+    }, TOC_SYNC_DELAY);
+  }
+
+  // 滚动到标题位置，统一预留固定导航栏高度。
+  function alignToHeading(heading) {
+    var top = heading.getBoundingClientRect().top + window.scrollY;
+    var nav = document.getElementById('nav');
+    var navHeight = nav ? nav.offsetHeight : 0;
+    var targetTop = Math.max(top - navHeight - TOC_NAV_GAP, 0);
+    if ('scrollBehavior' in document.documentElement.style) {
+      window.scrollTo({ top: targetTop, behavior: 'smooth' });
+    } else {
+      window.scrollTo(0, targetTop);
+    }
+  }
+
+  // 点击目录后图片继续加载会让目标标题移位；在短时间内布局变化后重新对齐。
+  function followPendingTocTarget() {
+    if (!tocPendingTarget) return;
+    if (Date.now() > tocPendingTarget.expires) {
+      tocPendingTarget = null;
+      return;
+    }
+    var heading = document.getElementById(tocPendingTarget.id);
+    if (!heading) {
+      tocPendingTarget = null;
+      return;
+    }
+    alignToHeading(heading);
+  }
+
+  // 按主题 findHeadPosition 的规则更新右侧高亮，但不触发 header 的滚动方向判断。
+  function syncTocActive() {
+    var tocContent = document.querySelector('#card-toc .toc-content');
+    var article = document.getElementById('article-container');
+    if (!tocContent || !article) return;
+
+    var links = tocContent.querySelectorAll('.toc-link');
+    var headings = article.querySelectorAll('h1,h2,h3,h4,h5,h6');
+    if (links.length === 0 || headings.length === 0) return;
+
+    var current = -1;
+    var scrollTop = window.scrollY || document.documentElement.scrollTop;
+    if (scrollTop !== 0) {
+      for (var i = 0; i < headings.length; i++) {
+        var top = headings[i].getBoundingClientRect().top + scrollTop;
+        if (scrollTop > top - 80) {
+          current = i;
+        } else {
+          break;
+        }
+      }
+    }
+
+    tocContent.querySelectorAll('.active').forEach(function(el) {
+      el.classList.remove('active');
+    });
+    if (current < 0 || !links[current]) return;
+
+    var active = links[current];
+    active.classList.add('active');
+    if (!tocContent.classList.contains('is-expand')) {
+      var parent = active.parentNode;
+      while (parent && !parent.matches('.toc')) {
+        if (parent.matches('li')) parent.classList.add('active');
+        parent = parent.parentNode;
+      }
+    }
+  }
+
+  // 监听正文高度变化（图片加载、字体替换、Mermaid 插入等），刷新目录坐标。
+  var articleContainer = document.getElementById('article-container');
+  if (articleContainer && document.getElementById('card-toc')) {
+    if (window.ResizeObserver) {
+      var lastArticleHeight = articleContainer.offsetHeight;
+      var resizeDebounceTimer = 0;
+      new ResizeObserver(function() {
+        clearTimeout(resizeDebounceTimer);
+        resizeDebounceTimer = setTimeout(function() {
+          var height = articleContainer.offsetHeight;
+          // 高度没有实质变化时不重复刷新，避免 resize 与观察器互相触发。
+          if (Math.abs(height - lastArticleHeight) < 2) return;
+          lastArticleHeight = height;
+          refreshTocPositions();
+        }, TOC_RESIZE_DEBOUNCE);
+      }).observe(articleContainer);
+    } else {
+      // 旧浏览器没有 ResizeObserver，至少等页面资源全部加载后刷新一次。
+      window.addEventListener('load', refreshTocPositions);
+    }
+  }
+
+  function renderMermaidDiagrams() {
+    var wraps = document.querySelectorAll('#article-container .mermaid-wrap');
+    if (wraps.length === 0) {
+      window.mermaidReady = Promise.resolve();
+      return window.mermaidReady;
+    }
+
+    var renderTask = initMermaid().then(function() {
+      return Promise.all(Array.prototype.map.call(wraps, function(wrap, index) {
+        var pre = wrap.querySelector('pre.mermaid-src');
+        if (!pre || pre.dataset.rendered === 'true') return Promise.resolve();
+
+        var code = pre.textContent;
+        var id = 'mermaid-' + index + '-' + (++renderSequence);
+        return Promise.resolve().then(function() {
+          return mermaid.render(id, code);
+        }).then(function(result) {
+          pre.dataset.rendered = 'true';
+          pre.style.display = 'none';
+          var div = document.createElement('div');
+          div.innerHTML = result.svg;
+          wrap.insertBefore(div.firstChild, pre.nextSibling);
+        }).catch(function(err) {
+          console.error('[Mermaid] Block #' + index + ' render failed:', err);
+          showMermaidSource(pre);
+        });
+      }));
+    }).then(function() {
+      return waitForStableLayout();
+    }).then(function() {
+      refreshTocPositions();
+    }).catch(function(err) {
+      console.error('[Mermaid] Failed to load mermaid.js:', err);
+      wraps.forEach(function(wrap) {
+        var pre = wrap.querySelector('pre.mermaid-src');
+        if (pre) showMermaidSource(pre);
+      });
+    });
+
+    window.mermaidReady = renderTask;
+    return renderTask;
+  }
+
+  // 页面加载完成后渲染
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', renderMermaidDiagrams);
+  } else {
+    renderMermaidDiagrams();
+  }
+
+  // 拦截目录点击：若图表仍在渲染，等待布局稳定后按实时坐标滚动。
+  // 使用捕获阶段，避免 Butterfly 先按渲染前的坐标启动平滑滚动。
+  var tocNavigationSequence = 0;
+
+  // 用户主动操作时取消等待中的目录跳转，避免稍后抢走滚动位置。
+  ['wheel', 'touchstart', 'mousedown', 'keydown'].forEach(function(type) {
+    window.addEventListener(type, function() {
+      tocNavigationSequence++;
+      tocPendingTarget = null;
+    }, { passive: true, capture: true });
+  });
+
+  // 目录跳转的平滑滚动结束后补一次高亮同步：主题的 scroll 监听带 100ms 节流，
+  // 最后一次滚动事件可能来不及执行，高亮会停在上一节。
+  var navScrollTimer = 0;
+  window.addEventListener('scroll', function() {
+    if (!tocPendingTarget) return;
+    if (Date.now() > tocPendingTarget.expires) {
+      tocPendingTarget = null;
+      return;
+    }
+    clearTimeout(navScrollTimer);
+    navScrollTimer = setTimeout(syncTocActive, 120);
+  }, { passive: true });
+
+  document.addEventListener('click', function(e) {
+    var link = e.target.closest('#card-toc .toc-link');
+    if (!link) return;
+
+    var href = link.getAttribute('href') || '';
+    var hashIndex = href.indexOf('#');
+    if (hashIndex < 0) return;
+
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    var navigationSequence = ++tocNavigationSequence;
+    var rawHeadingId = href.slice(hashIndex + 1);
+    var headingId;
+    try {
+      headingId = decodeURI(rawHeadingId);
+    } catch (err) {
+      // 标题 ID 含无法解码的字符时按原样查找，避免点击直接失效。
+      headingId = rawHeadingId;
+    }
+
+    // 移动端目录是弹层：主题的关闭逻辑在被 stopImmediatePropagation 挡住后
+    // 不会执行，这里补回，否则跳转后弹层仍盖住正文。
+    if (window.innerWidth < 900) {
+      var cardToc = document.getElementById('card-toc');
+      if (cardToc) cardToc.classList.remove('open');
+    }
+
+    waitForMermaid().then(function() {
+      return waitForStableLayout();
+    }).then(function() {
+      var heading = document.getElementById(headingId);
+      if (!heading) return null;
+      return waitForImagesAbove(heading, IMAGE_WAIT_TIMEOUT).then(function() {
+        return heading;
+      });
+    }).then(function(heading) {
+      if (!heading || navigationSequence !== tocNavigationSequence) return;
+
+      // 记录目标并在短时间窗口内跟随布局变化，避免图片加载后标题移位。
+      tocPendingTarget = {
+        id: headingId,
+        expires: Date.now() + TOC_FOLLOW_TIMEOUT
+      };
+      alignToHeading(heading);
+    });
+  }, true);
+
+})();
+</script>
+<script id="canvas_nest" defer="defer" color="107,159,255" opacity="0.6" zIndex="-1" count="99" mobile="false" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-nest.min.js"></script></div></body></html>
