@@ -1,0 +1,1380 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="dark"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>MySQL 索引全解：B+ 树、回表与失效诊断 | 青山木</title><meta name="author" content="青山木"><meta name="copyright" content="青山木"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#0d1117"><meta name="description" content="从「一条带条件的查询要读几个页」出发，把索引拆成页内与页间两级定位：页的七段结构与页目录怎么让页内链表支持二分，B+ 树为什么从链表长出来、扇出为什么能到几百、三层能覆盖多少行，聚簇索引与二级索引的叶子差别与一次回表的真实代价，页分裂与页合并怎么影响填充率，联合索引的排序规则如何推出最左前缀，五种写法各自卡在哪一层，最后落到建索引的三项代价、优化器为什么放弃索引、深分页的两种改法与单表容量的算式。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="MySQL 索引全解：B+ 树、回表与失效诊断">
+<meta property="og:url" content="https://li-s-h.github.io/2026/12/11/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/index.html">
+<meta property="og:site_name" content="青山木">
+<meta property="og:description" content="从「一条带条件的查询要读几个页」出发，把索引拆成页内与页间两级定位：页的七段结构与页目录怎么让页内链表支持二分，B+ 树为什么从链表长出来、扇出为什么能到几百、三层能覆盖多少行，聚簇索引与二级索引的叶子差别与一次回表的真实代价，页分裂与页合并怎么影响填充率，联合索引的排序规则如何推出最左前缀，五种写法各自卡在哪一层，最后落到建索引的三项代价、优化器为什么放弃索引、深分页的两种改法与单表容量的算式。">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://li-s-h.github.io/img/title-picture/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD.png">
+<meta property="article:published_time" content="2026-12-10T19:20:00.000Z">
+<meta property="article:modified_time" content="2026-12-10T19:20:57.299Z">
+<meta property="article:author" content="青山木">
+<meta property="article:tag" content="MySQL">
+<meta property="article:tag" content="InnoDB">
+<meta property="article:tag" content="B+ 树">
+<meta property="article:tag" content="索引">
+<meta property="article:tag" content="回表">
+<meta property="article:tag" content="最左前缀">
+<meta property="article:tag" content="索引失效">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://li-s-h.github.io/img/title-picture/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "MySQL 索引全解：B+ 树、回表与失效诊断",
+  "url": "https://li-s-h.github.io/2026/12/11/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/",
+  "image": "https://li-s-h.github.io/img/title-picture/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD.png",
+  "datePublished": "2026-12-10T19:20:00.000Z",
+  "dateModified": "2026-12-10T19:20:57.299Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "青山木",
+      "url": "https://LI-S-H.github.io"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/%E5%A4%B4%E5%83%8F.jpg"><link rel="canonical" href="https://li-s-h.github.io/2026/12/11/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="stylesheet" href="/css/index.css?v=5.5.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.1.0/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0d1117')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', 'ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          theme === 'dark' ? activateDarkMode() : theme === 'light' ? activateLightMode() : null
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: undefined,
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":false,"highlightFullpage":false,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: false,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'MySQL 索引全解：B+ 树、回表与失效诊断',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><style>
+  #site-title { font-size: 1.76em !important; }
+  #subtitle { font-size: 0.88em !important; }
+
+  /* 卡片悬停放大 + 辉光 */
+  #recent-posts .recent-post-item {
+    transition: transform .3s ease, box-shadow .3s ease, border-color .3s ease;
+  }
+  #recent-posts .recent-post-item:hover {
+    transform: scale(1.025) !important;
+    border-color: rgba(107,159,255,0.5) !important;
+    box-shadow: 0 0 0 1px rgba(107,159,255,0.15),
+                0 0 45px rgba(107,159,255,0.12),
+                0 8px 30px rgba(0,0,0,0.4) !important;
+  }
+
+  /* 首页标题上方头像 */
+  #site-info .avatar-img {
+    display: block;
+    width: 144px;
+    height: 144px;
+    border-radius: 50%;
+    margin: 0 auto 20px;
+    border: 3px solid rgba(107,159,255,0.6);
+    box-shadow: 0 0 30px rgba(107,159,255,0.35),
+                0 0 60px rgba(107,159,255,0.15),
+                0 4px 20px rgba(0,0,0,0.25);
+    object-fit: cover;
+    transition: box-shadow .4s ease, border-color .4s ease;
+  }
+  #site-info .avatar-img:hover {
+    border-color: rgba(107,159,255,0.9);
+    box-shadow: 0 0 40px rgba(107,159,255,0.5),
+                0 0 80px rgba(107,159,255,0.25),
+                0 4px 20px rgba(0,0,0,0.25);
+  }
+
+  /* Mermaid 图表容器样式 */
+  .mermaid-wrap {
+    position: relative;
+    /* 图表固定使用深色画布，主题切换无需销毁并重绘所有 SVG。 */
+    background: #1e1e1e !important;
+    padding: 12px !important;
+    border-radius: 8px !important;
+    border: 1px solid #444 !important;
+    text-align: center;
+    margin: 0 0 20px 0;
+    overflow-x: auto;
+  }
+  .mermaid-wrap > svg {
+    max-width: 100%;
+    height: auto;
+    display: block;
+    margin: 0 auto;
+  }
+  /* 深色图表画布在两种站点主题下保持一致，避免切换时重排。 */
+  [data-theme="dark"] .mermaid-wrap {
+    background: #1e1e1e !important;
+    border-color: #444 !important;
+  }
+  /* 原生锚点跳转（标题 headerlink、带 #id 的 URL）与目录点击保持同一落点。 */
+  #article-container h1,
+  #article-container h2,
+  #article-container h3,
+  #article-container h4,
+  #article-container h5,
+  #article-container h6 {
+    scroll-margin-top: 68px;
+  }
+
+  /* 侧栏分类树无条件全部展开。
+     主题把嵌套的 ul.card-category-list.child 折叠为 max-height:0 + visibility:hidden，
+     只有点击 caret 命中 `a.expand + .child` 才展开；而 helper 仅给顶级分类生成 caret，
+     所以后端开发 > Java > JVM/JUC 的三级、以及 Redis 等二级子分类在侧栏永远不可见。
+     分类已改为层级树（15 个节点），这里直接展开全部层级，子分类缩进沿用主题的 padding-left:16px。 */
+  #aside-content .card-widget.card-categories ul.card-category-list.child {
+    max-height: none;
+    opacity: 1;
+    visibility: visible;
+    overflow: visible;
+  }
+</style>
+<meta name="generator" content="Hexo 7.3.0"></head><body><div class="bg-animation" id="web_bg" style="background-image: url(/img/%E8%83%8C%E6%99%AF%E5%9B%BE2.webp);"></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/title-picture/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD.png);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">青山木</span></a><a class="nav-page-title" href="/"><span class="site-name">MySQL 索引全解：B+ 树、回表与失效诊断</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"></div></nav><div id="post-info"><h1 class="post-title">MySQL 索引全解：B+ 树、回表与失效诊断</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-12-10T19:20:00.000Z" title="发表于 2026-12-11 03:20:00">2026-12-11</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-12-10T19:20:57.299Z" title="更新于 2026-12-11 03:20:57">2026-12-11</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E5%90%8E%E7%AB%AF%E5%BC%80%E5%8F%91/">后端开发</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E5%90%8E%E7%AB%AF%E5%BC%80%E5%8F%91/MySQL/">MySQL</a></span></div><div class="meta-secondline"></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><p><strong>【版本说明】</strong> 本文以 MySQL 8.0（InnoDB，默认 16KB 页、<code>DYNAMIC</code> 行格式）为基线。<code>DYNAMIC</code> 与上一篇讲过的 <code>COMPACT</code> 在基本记录组织方式上一致，主要区别在页外存储的处理。页结构与页目录格式在 5.7 与 8.0 之间没有变化。</p>
+<p><strong>【系列说明】</strong> 本文是《MySQL 底层原理》系列的第二篇，共五篇。系列只讲一条主线：<strong>一条 SQL 从发出到执行，中间经过了哪些组件、数据最终存储在什么结构上，以及这些结构如何支撑索引、事务、锁和崩溃恢复。</strong></p>
+<ul>
+<li>第一篇：一条 SQL 的执行流程与 InnoDB 存储结构</li>
+<li>第二篇（本文）：B+ 树、回表与失效诊断</li>
+<li>第三篇：事务与 MVCC</li>
+<li>第四篇：锁</li>
+<li>第五篇：日志与崩溃恢复</li>
+</ul>
+<p><strong>阅读路线</strong>：第 1 章给主轴；第 2-3 章拆一页的内部，看页目录怎么支撑页内二分；第 4 章把页长成树，看 B+ 树怎么分裂、为什么扇出能到几百；第 5 章落到 InnoDB 的树形与两类索引；第 6 章讲联合索引和最左前缀；第 7 章讲哪些写法会让索引失效；第 8 章讲建索引的取舍；第 9 章讲优化器与 <code>EXPLAIN</code>；第 10 章收尾于深分页和单表容量；第 11 章把这几层串回开头那句主轴。</p>
+<h2 id="一、一次查询要定位两次"><a href="#一、一次查询要定位两次" class="headerlink" title="一、一次查询要定位两次"></a>一、一次查询要定位两次</h2><p><code>select * from product where id = 100;</code></p>
+<p>表里一千万行，<code>id</code> 是主键。这条语句要给出答案，得知道两件事：这一行落在哪个页，以及它在这个页里的第几个位置。前者是页与页之间的定位，后者是页内部的定位。</p>
+<p>两个层面的定位，都要尽量缩小查找范围。</p>
+<p>上一篇把页本身拆完了：一页 16KB，一行按记录格式排进去，长字段溢出到页外，<code>trx_id</code> 和 <code>roll_pointer</code> 藏在真实数据段里。还剩两件事没讲：</p>
+<ul>
+<li>一页装几十行，怎么把「从头遍历」变成「快速定位到某一行」，把查找效率提上去；</li>
+<li>几十万个页摆在那里，怎么不顺着链表一页页翻，就能直接跳到目标页。</li>
+</ul>
+<p>这两件事合起来就是索引。先从一个页的内部开始。</p>
+<hr>
+<h2 id="二、页的结构"><a href="#二、页的结构" class="headerlink" title="二、页的结构"></a>二、页的结构</h2><p>不管页里装的是整行、几个索引列，还是只装「键 + 页号」，布局是同一套：七个部分，位置和长度都固定。下面讲的是这个通用结构；具体到某一类页里那条记录长什么样，放到对应章节说。</p>
+<p>16KB 的一页不是一整块记录区，它被按固定偏移切成了七段。前四段从页的开头往里排，最后一段贴着页的末尾，中间剩下的才是可以自由分配的字节。</p>
+<p>按偏移顺序是这样的。</p>
+<p><img src="/img/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/mysql-index-page-layout.png" alt="数据页的七段布局：固定长度的文件头、页头、最小最大记录与页尾，中间是用户记录、空闲空间与页目录"></p>
+<table>
+<thead>
+<tr>
+<th>段</th>
+<th>起始位置</th>
+<th>长度</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>文件头</td>
+<td>页开头</td>
+<td>38 字节固定</td>
+<td>页号、上一页、下一页、页类型、LSN、校验和</td>
+</tr>
+<tr>
+<td>页头</td>
+<td>紧跟文件头</td>
+<td>56 字节固定</td>
+<td>槽数、记录数、空闲链表头、页内层数</td>
+</tr>
+<tr>
+<td>最小记录与最大记录</td>
+<td>紧跟页头</td>
+<td>26 字节固定</td>
+<td>两条伪记录，页内比较的下界和上界</td>
+</tr>
+<tr>
+<td>用户记录</td>
+<td>偏移 120 起</td>
+<td>浮动，向上长</td>
+<td>行记录，链表里按索引键有序</td>
+</tr>
+<tr>
+<td>空闲空间</td>
+<td>紧跟用户记录</td>
+<td>浮动</td>
+<td>还没分配的字节</td>
+</tr>
+<tr>
+<td>页目录</td>
+<td>从页尾往前</td>
+<td>浮动，向下长</td>
+<td>槽数组，每组一个槽</td>
+</tr>
+<tr>
+<td>文件尾</td>
+<td>最后 8 字节</td>
+<td>8 字节固定</td>
+<td>校验信息与 LSN 低位，判断这页是否完整</td>
+</tr>
+</tbody></table>
+<p>固定长度的部分一共 128 字节：文件头 38、页头 56、最小与最大记录 26、文件尾 8。一页 16KB 里真正能装行的部分，从第 120 个字节开始，到页目录的下沿为止。</p>
+<p>这七段里，三段是页自己的身份信息与校验，四段负责记录本身：装记录、管记录之间的空隙、给记录划边界、给记录做索引。页与页能连起来，靠的恰恰是文件头。</p>
+<p>表里「用户记录」那一行写的是叶子节点上的情形：叶子节点装的是表的真实数据，所以那里的记录就是表的每一行。非叶子节点在同一个位置装的是一组「键 + 子页页号」，结构一样，内容不同。</p>
+<h3 id="2-1-文件头：这页是谁，它的前后邻居是谁"><a href="#2-1-文件头：这页是谁，它的前后邻居是谁" class="headerlink" title="2.1 文件头：这页是谁，它的前后邻居是谁"></a>2.1 文件头：这页是谁，它的前后邻居是谁</h3><p>文件头 38 字节，字段按偏移排下来是：校验和 4 字节、页号 4 字节、上一页的页号 4 字节、下一页的页号 4 字节、LSN 8 字节、页类型 2 字节，再加 8 字节的 <code>FIL_PAGE_FILE_FLUSH_LSN</code>、4 字节的表空间 ID。</p>
+<p>最后 4 字节的字段名是 <code>FIL_PAGE_ARCH_LOG_NO_OR_SPACE_ID</code>，8.0 里存的是表空间 ID，历史版本另有用途。</p>
+<p>用得最多的是三个。</p>
+<ul>
+<li><strong>页号</strong>：这页在表空间文件的第几页。整个 <code>.ibd</code> 文件就是一串 16KB 的页，页号乘以 16384 就是它在文件里的偏移。</li>
+<li><strong>页类型</strong>：这页装的是什么。索引页、undo 日志页、溢出页、系统页各是不同的类型，B+ 树只由索引页组成。</li>
+<li><strong>上一页 &#x2F; 下一页</strong>：<code>FIL_PAGE_PREV</code> 和 <code>FIL_PAGE_NEXT</code>，同一层索引页之间的双向链表。没有上一页时填 <code>FIL_PAGE_NONE</code>（0xFFFFFFFF），这个值表示「到头了」。</li>
+</ul>
+<p>页号能从偏移算出来，这条关系后面要用：<code>页号 × 16KB = 文件偏移</code>。</p>
+<h3 id="2-2-页头：这页现在装了多少"><a href="#2-2-页头：这页现在装了多少" class="headerlink" title="2.2 页头：这页现在装了多少"></a>2.2 页头：这页现在装了多少</h3><p>页头 56 字节，记录的是这个页此刻的状态，改一行就可能改这里的一个字段。常看的有五个。</p>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>PAGE_N_DIR_SLOTS</code></td>
+<td>页目录有几个槽</td>
+</tr>
+<tr>
+<td><code>PAGE_HEAP_TOP</code></td>
+<td>用户记录区的上界，空闲空间的起点</td>
+</tr>
+<tr>
+<td><code>PAGE_N_RECS</code></td>
+<td>用户记录数，包含已被标记删除、还没被物理清理的记录</td>
+</tr>
+<tr>
+<td><code>PAGE_FREE</code></td>
+<td>已被物理移除、空间可以复用的记录串成的空闲链表头</td>
+</tr>
+<tr>
+<td><code>PAGE_LEVEL</code></td>
+<td>这页在 B+ 树里的层数，叶子页为 0</td>
+</tr>
+</tbody></table>
+<p><code>PAGE_LEVEL</code> 为 0 表示叶子页，大于 0 表示非叶子页；根页的层数最高，往下逐层减一。</p>
+<p><code>PAGE_N_RECS</code> 记的是用户记录数，<code>PAGE_FREE</code> 指向已被物理清理、可以复用的空间。删除分两步，原因在 3.3 讲。</p>
+<h3 id="2-3-最小记录与最大记录：两条不存数据的记录"><a href="#2-3-最小记录与最大记录：两条不存数据的记录" class="headerlink" title="2.3 最小记录与最大记录：两条不存数据的记录"></a>2.3 最小记录与最大记录：两条不存数据的记录</h3><p>页头之后是 26 字节，装着两条人为插入的伪记录：Infimum 和 Supremum，各 13 字节（5 字节记录头加 8 字节内容）。</p>
+<p>它们不对应表里的任何一行，内容也不是数据，就是两个字符串标记。InnoDB 在比较时把 Infimum 当作比页里任何记录都小、把 Supremum 当作比任何记录都大，所以二分和遍历的边界天然落在这两条上，不用额外判断「到头了吗」。</p>
+<p>它们还有一个用处：页目录的第一组只装 Infimum，最后一组以 Supremum 收尾。这个安排让分组的边界不用特殊处理。</p>
+<h3 id="2-4-用户记录与空闲空间：真正装行的两段"><a href="#2-4-用户记录与空闲空间：真正装行的两段" class="headerlink" title="2.4 用户记录与空闲空间：真正装行的两段"></a>2.4 用户记录与空闲空间：真正装行的两段</h3><p>用户记录从偏移 120 开始，一条接一条往里放。从还没分配的连续空间里申请一条记录时，<code>PAGE_HEAP_TOP</code> 就往上挪一点；如果页里已经有物理删除留下的空洞，新记录可能先复用 <code>PAGE_FREE</code> 链上的空间，这时 <code>PAGE_HEAP_TOP</code> 不动。</p>
+<p>一页里的记录数不固定，取决于每行占多少字节：一行几百字节，一页装几十行。</p>
+<p>记录之间不是按物理位置读的。每条记录头里有一个 <code>next_record</code>，指向下一条记录相对当前位置的偏移，所有记录靠它串成一条单向链表。链表里的顺序按索引键升序，物理位置则由插入与空间复用共同决定，不一定等于插入的先后。</p>
+<p>聚簇索引按主键升序。二级索引按索引键升序；索引键相同时，再按主键升序。</p>
+<p>看一张两列的小表，<code>id</code> 是主键：</p>
+<table>
+<thead>
+<tr>
+<th>id</th>
+<th>age</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td>18</td>
+</tr>
+<tr>
+<td>2</td>
+<td>20</td>
+</tr>
+<tr>
+<td>3</td>
+<td>18</td>
+</tr>
+</tbody></table>
+<p>在 <code>age</code> 上建索引，叶子里的顺序是 <code>(18, 1)</code>、<code>(18, 3)</code>、<code>(20, 2)</code>：先按 <code>age</code> 排，两个 18 之间再按 <code>id</code> 排。<code>id = 2</code> 那一行在表里排第二，在索引里反而排到了最后。</p>
+<p>所以二级索引的一条记录，排的是「索引键 + 主键」这个组合，不只按索引键。本文默认讨论升序索引，降序索引只是建索引时指定了方向，排序逻辑是同一套。</p>
+<p>空闲空间就是 <code>PAGE_HEAP_TOP</code> 到页目录下沿之间的那段。新记录从下往上长，页目录从上往下长，两边往中间挤。页里再也放不下新记录时，就要做页内重组，或者把这一页拆开。</p>
+<h3 id="2-5-文件尾：判断这页是不是完整的"><a href="#2-5-文件尾：判断这页是不是完整的" class="headerlink" title="2.5 文件尾：判断这页是不是完整的"></a>2.5 文件尾：判断这页是不是完整的</h3><p>页的最后 8 字节是文件尾，前 4 字节放校验信息，后 4 字节是 LSN 的低 32 位。</p>
+<p>它的用途是配合页头做完整性判断。一次写 16KB，而底层存储保证的原子写入单位通常小于 16KB（常见的扇区是 4KB）；写到一半掉电，落下去的只是前几个扇区，后面还是旧内容。读页时把页头与页尾的 LSN 低位对一遍，再按设定的算法（<code>innodb_checksum_algorithm</code>）重算一次校验和，两处都对得上，才认为这页是完整的。</p>
+<p>对不上说明这页可能被部分写入，也可能已经损坏，两种都在「这页不能信」的范围内。怎么修是崩溃恢复的事，双写缓冲和 redo 重放都在那一层，留给日志篇。</p>
+<h3 id="2-6-页与页之间：一条双向链表"><a href="#2-6-页与页之间：一条双向链表" class="headerlink" title="2.6 页与页之间：一条双向链表"></a>2.6 页与页之间：一条双向链表</h3><p>一页装不下所有行。千万行的表按每页几十行算，是几十万个页。这些页不是散着的，它们靠文件头里的前后指针连成双向链表，每一层各有一条。</p>
+<p><img src="/img/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/mysql-index-page-list.png" alt="同一层索引页之间的双向链表：逻辑顺序连续，物理位置不一定相邻"></p>
+<p>链表只保证逻辑顺序，不保证物理位置。逻辑上相邻的两页，在文件里可能隔得很远，读第一页再去读第二页，就是两次落在不同位置的页面访问；两页都不在内存里时，就可能产生随机读。</p>
+<p>顺序插入时，InnoDB 会尽量把新页放在已有页的后面。按区分配空间之后，一个区里的 64 个页在文件里的地址是连续的，同一棵树相邻的页往往落在同一个区或相邻的区里。按区分配提高的是页在文件里的连续性，能减少碎片、降低范围扫描碰上随机读的概率；区本身也是空间分配与管理的一层单位。</p>
+<p>这条链表还有一个限定：只有同一棵索引、同一层的页在链上。根页不和数据页串在一起，非叶子页自己一组，叶子页自己一组。跨层的页之间没有前后指针，它们靠非叶子页里的页号关联。</p>
+<hr>
+<p>七段过完，页内的记录还是一条单向链表。单向链表只能从头往后走，一页装几十行，要找其中一行，得从 Infimum 一路比过去，平均比一半。</p>
+<h2 id="三、页目录：让页内的链表支持二分"><a href="#三、页目录：让页内的链表支持二分" class="headerlink" title="三、页目录：让页内的链表支持二分"></a>三、页目录：让页内的链表支持二分</h2><p>页内查找的答案就在那段从页尾往前长的区域里。它把一条只能顺序走的链表，变成了可以跳着比的数组。</p>
+<h3 id="3-1-分组：每-4-到-8-条一组"><a href="#3-1-分组：每-4-到-8-条一组" class="headerlink" title="3.1 分组：每 4 到 8 条一组"></a>3.1 分组：每 4 到 8 条一组</h3><p>页目录不给每条记录一个槽，它把记录分成若干组，每组一个槽。规则三条：</p>
+<ul>
+<li>Infimum 独占一组，这一组固定只有它一条；</li>
+<li>Supremum 所在的那一组，1 到 8 条；</li>
+<li>中间每组 4 到 8 条。</li>
+</ul>
+<p>分组不是建页时一次算好的，插入和删除都会调整它：某一组插到第 9 条才拆成两组，比如 4 条和 5 条，页目录里加一个槽；删到太少时，相邻两组重新分配几条，或者合并成一组。</p>
+<p><img src="/img/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/mysql-index-page-directory.png" alt="页目录的分组：左边是页目录区，右边是用户记录区，槽指向每组最后一条记录"></p>
+<p>一组最多 8 条、最少 4 条（首尾两组除外）。下界取 4，是因为每个槽占 2 字节，组划得太细，页目录变大，页里能装的行就变少；上界取 8，是因为落到组之后还得顺着链表一条条比，组太大，这一步就长。</p>
+<p>槽里存的是<strong>这一组最后一条记录在页内的位置</strong>——一个偏移量。二分时先用这个位置找到那条记录，再读记录里的主键来比较。一页装几十行，槽数通常在十几个。</p>
+<h3 id="3-2-二分：先落到组，再在组内比"><a href="#3-2-二分：先落到组，再在组内比" class="headerlink" title="3.2 二分：先落到组，再在组内比"></a>3.2 二分：先落到组，再在组内比</h3><p>槽按组的顺序排，组按主键升序排，所以槽天然是一个有序数组。二分要找的是夹住目标的两个相邻槽：前一个槽的键小于目标，后一个槽的键大于等于目标。</p>
+<p>举一个具体例子。某页有 5 个槽，编号 0 到 4：槽 0 指向 Infimum，槽 1 到 3 指向的三个组，组内最后一条记录的主键依次是 8、12、19，槽 4 指向 Supremum。要找主键 10。</p>
+<p><img src="/img/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/mysql-index-dir-bsearch.png" alt="页目录二分的收敛过程：5 个槽，两次比较落到槽 1 与槽 2 之间"></p>
+<p>左边界取 0，右边界取 4。</p>
+<p>第一次取中间槽，编号 2，它指向的记录主键是 12。12 大于 10，目标不会出现在槽 2 之后，右边界移到 2。</p>
+<p>第二次在 0 到 2 之间取中间，取到槽 1，它指向的记录主键是 8。8 小于 10，目标只能出现在槽 1 之后，左边界移到 1。</p>
+<p>左右边界相邻，都是 1 和 2，二分结束。目标落在键 8 与键 12 之间，也就是槽 1 那一组的后面。</p>
+<p>进了组就回到链表。从槽 1 指向的那条记录（键 8）出发，沿着 <code>next_record</code> 往后走：先遇到 9，再遇到 10，命中。如果走到 12 还没遇到 10，说明这一行不存在。</p>
+<p>单向链表只能往后走，所以组内这一步必须从「前一组的最后一条」起步，顺着链表进入目标组。一组最多 8 条，走完步数有限，比从 Infimum 一路扫过来消耗的资源少得多。</p>
+<h3 id="3-3-记录删除与页目录的维护"><a href="#3-3-记录删除与页目录的维护" class="headerlink" title="3.3 记录删除与页目录的维护"></a>3.3 记录删除与页目录的维护</h3><p>删除分两步，页目录跟着分两步动。</p>
+<p>执行 <code>delete</code> 只打标记：<code>delete_mask</code> 置 1，记录还在链表上，也还在原来那一组里。这一组的 <code>n_owned</code> 不变，<code>PAGE_N_RECS</code> 也算着它。别的事务的快照可能还要读这个版本，现在不能摘。</p>
+<p>等到 purge 线程做物理移除，记录才真正离开：从链表上摘下来，所在组的 <code>n_owned</code> 减一，条数过少时重新分配或并组，腾出来的空间挂进 <code>PAGE_FREE</code> 等待复用。</p>
+<p>所以「删掉的记录不参与分组」这句话，只在物理移除之后成立。打标记的那段时间里，它既在链上，也在组里；查询扫到它时，要根据事务可见性判断是返回这一行、返回它的历史版本，还是跳过。可见性的判断规则是第三篇的内容。</p>
+<hr>
+<p>页内这一侧到这里就完整了：一页切成七段，记录在用户记录区按索引键串成单向链表，页目录把记录分成若干组、每组的槽指向该组最后一条，查询时二分落到组，再在组里顺着链表走几步。</p>
+<p>但一页装不下所有行。页与页之间只有文件头里的前后指针，也就是一条双向链表。链表没有下标，没法二分——想跳到中间，只能从头走一半。链表的强项是插入删除，弱项正是快速查找。</p>
+<p>二分是快速查找里最常用的办法。要让它在页与页之间也生效，得把这些页组织成一棵树。下一章讲这棵树怎么从链表长出来。</p>
+<hr>
+<h2 id="四、B-树：把中间值推上去，页与页之间也能二分"><a href="#四、B-树：把中间值推上去，页与页之间也能二分" class="headerlink" title="四、B+ 树：把中间值推上去，页与页之间也能二分"></a>四、B+ 树：把中间值推上去，页与页之间也能二分</h2><p>上一章停在一句话上：页内能二分了，页间只有一条链表。这一章把页间那一层补上。</p>
+<p>这一章讲的是教材里的经典 B+ 树模型，第 5 章再落到 InnoDB 的实际组织方式。两者在记录怎么摆上有差别，结构和性质是共通的。</p>
+<h3 id="4-1-二分的代价是要能跳，跳的办法是把中间值提上来"><a href="#4-1-二分的代价是要能跳，跳的办法是把中间值提上来" class="headerlink" title="4.1 二分的代价是要能跳，跳的办法是把中间值提上来"></a>4.1 二分的代价是要能跳，跳的办法是把中间值提上来</h3><p>一条有序链表，1 到 7，查 5 只能从 1 开始一个个走。把中间值 4 提到上面一层，链表就成了 1、2、3 和 5、6、7 两段；再各取中间值，2 和 6 提到第二层。</p>
+<p>查 5 时先跟 4 比，比 4 大往右；再跟 6 比，比 6 小往左；落到 5。每一步都把候选砍掉一半。</p>
+<p><img src="/img/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/mysql-index-chain-to-tree.png" alt="从有序链表到二叉搜索树：每次把一段的中间值提到上一层"></p>
+<p>这就是二叉搜索树。在左右子树高度基本相等的情况下，它的高度大约是 log₂N。一千万个键，理想情况下 24 层，查一次最多比 24 次。</p>
+<p>普通二叉搜索树不保证平衡。1 到 7 顺序插入，每次都往右边挂，树退化成一条斜线，高度又回到 7。自平衡树（AVL、红黑树）靠旋转把高度压回 log₂N 附近，但高度还是 log₂N 这个量级。</p>
+<p><img src="/img/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/mysql-index-tree-degrade.png" alt="顺序插入让二叉搜索树退化成一串，自平衡树用旋转把它拉回来"></p>
+<p>后面比较几种树时有一个前提要记住：一个节点独占一个页，每往下一层访问一个页。在这个模型下，二叉搜索树的节点结构只提供两个分叉——一页里还有多少空地方都一样，一个节点只分两支。多路搜索树能在一个页里放大量键，一次页访问分出几百支，树高才降得下来。</p>
+<h3 id="4-2-B-树：一个节点放一组键"><a href="#4-2-B-树：一个节点放一组键" class="headerlink" title="4.2 B 树：一个节点放一组键"></a>4.2 B 树：一个节点放一组键</h3><p>二叉树每个节点只分两支，树高下不来。让一个节点多分几支，高度就能压下去，这类结构叫多路搜索树，B 树是最直接的一种。</p>
+<p>B 树的节点里放一组键，键把节点切成若干段，每一段对应一个子节点。查找时先在节点内部二分，选定一段，再进那个子节点。一个节点放十几个键，树就分十几支，同样数据量下高度比二叉树低一两个数量级。</p>
+<p>B 树的节点里一定带着记录，原因在它没有另外一层存数据：键在哪，那条记录就在哪。所以每个键旁边必须跟着它对应的那一行，否则找到键也拿不到数据。</p>
+<p>一页装不下太多「键 + 一行」。1KB 一行的表，一页十几条就到顶，扇出卡在十几，这就是 B 树在磁盘上的天花板。</p>
+<p>分裂的操作：容量 3 的节点存着 1、2、3，插 4 溢出，取中间的 2 提升到父节点，原节点拆成两段——左边 1，右边 3、4。提升上去的 2 不在子节点里保留，它已经搬到父节点去了。</p>
+<p><img src="/img/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/mysql-index-btree-vs-bplus.png" alt="B 树与 B+ 树的结构差异：B 树每个节点都存记录，B+ 树只在叶子存记录"></p>
+<h3 id="4-3-B-树：把记录挪到叶子，非叶子只留路标"><a href="#4-3-B-树：把记录挪到叶子，非叶子只留路标" class="headerlink" title="4.3 B+ 树：把记录挪到叶子，非叶子只留路标"></a>4.3 B+ 树：把记录挪到叶子，非叶子只留路标</h3><p>B+ 树是在 B 树上做的改造，动的只有两处：</p>
+<ul>
+<li>非叶子节点不再存记录，只存「键 + 子页页号」，一条 20 字节左右，一页能放几百条，扇出从十几涨到几百；</li>
+<li>所有记录集中到叶子层，叶子之间用双向链表连起来。</li>
+</ul>
+<p>代价是多一份冗余：同一个分隔键既留在叶子里，也复制到了上层，层数多了还可能在好几层重复出现。换来的是扇出、层数、范围查询和增删维护四件事，4.4 逐条说。</p>
+<p>分裂规则和 B 树有一处关键差别。叶子节点分裂时，中间那个键复制一份推上去，自己还留在右子节点里；非叶子节点分裂时，才是提升上去、原层不保留。这个差别对应「叶子存数据、非叶子只做导航」的分工。</p>
+<p>拿容量 3 的节点看。依次插 1、2、3，满。插 4 溢出，取第 3 个键 3，复制一份推到上层，原节点拆成 1、2 和 3、4——3 在两个地方都出现了。</p>
+<p>插 5，5 大于 3，走右子节点 3、4，装进去变成 3、4、5，刚好满。插 6 才溢出：3、4、5、6 取第 3 个 5 上推，拆成 3、4 和 5、6，上一层从只有 3 变成 3 和 5。</p>
+<p><img src="/img/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/mysql-index-bplus-split.png" alt="B+ 树的分裂与复制上推：插 4、插 5、插 6 三步"></p>
+<p>继续插 0 和 -1，左子节点 1、2 先变满再溢出成 -1、0、1、2，取第 3 个 1 上推，拆成 -1、0 和 1、2。上一层的键越攒越多，攒满了一样要分裂。</p>
+<p>树高增加的直接原因是根节点分裂：叶子裂了往上推，推到根，根也装不下，才长高一层。</p>
+<p>结构定下来，有三条性质要记住：</p>
+<ul>
+<li>所有记录只在叶子层。非叶子里那些键是从叶子复制上来的路标，本身不是记录。</li>
+<li>分隔键可能在多层重复出现。左子树的键全部小于分隔键，右子树的键全部大于等于分隔键。</li>
+<li>叶子层内部按索引键有序，叶子之间用双向链表相连。</li>
+</ul>
+<p>想自己插几个键看效果，可以用旧金山大学的可视化页面（<code>https://www.cs.usfca.edu/~galles/visualization/BPlusTree.html</code>），选 B+ Tree，逐个插入删除，分裂和合并都能看见。</p>
+<h3 id="4-4-为什么选用-B-树"><a href="#4-4-为什么选用-B-树" class="headerlink" title="4.4 为什么选用 B+ 树"></a>4.4 为什么选用 B+ 树</h3><p>比较这三种结构，先定一套前提：一个页当一个节点，每往下一层访问一个页；页 16KB，扣除固定头与页目录后可用约 15KB；一行 1KB，叶子页装 15 行；非叶子记录约 20 字节。换一套行宽，数字全变，量级关系不变。</p>
+<p><strong>一、同样树高，B+ 树装得最多。</strong></p>
+<ul>
+<li>二叉搜索树一个节点一个键、两个指针，三层只装 7 个键。</li>
+<li>B 树的节点里既要放键又要放整行，1KB 一行的表一页十几条，三层装 4095 条。</li>
+<li>B+ 树的非叶子只放「主键 + 子页号 + 记录头」，一条 20 字节左右，<code>15KB ÷ 20B ≈ 768</code> 个分叉；配上每页 15 行的叶子，三层装 <code>768 × 768 × 15 ≈ 884 万</code>行。</li>
+</ul>
+<p><strong>二、层数少，一次查询访问的页就少。</strong></p>
+<p>一千万行：二叉搜索树 24 层，B 树 6 层，B+ 树 4 层。这三个数是从上面的容量往回推的。层数就是一次点查最多要读几个页。</p>
+<p><strong>三、范围查询只有 B+ 树顺手。</strong></p>
+<p>B 树的叶子之间没有链表，<code>age &gt; 20</code> 这类范围扫描要靠中序遍历，在父节点和子节点之间来回跳。B+ 树先定位到范围的第一个键，然后顺着叶子链表往后走，剩下的就是顺序读。</p>
+<p><strong>四、增删维护，B+ 树比 B 树轻。</strong></p>
+<p>B 树的每个节点都存数据，删掉一个键可能要重排节点里的键和记录、调整前后关系，上层也可能跟着变形。</p>
+<p>B+ 树的数据只在叶子层，而且按顺序串在链表上：</p>
+<ul>
+<li>删叶子上的记录，就是从链表中间摘掉一环；</li>
+<li>如果删的正好是上层路标指向的那个键，把路标改成这一段新的最小值；</li>
+<li>新值又恰好是上一层的最小值，就继续往上改。</li>
+</ul>
+<p>一路往上只是改几个键，结构不动。这是 B+ 树维护成本低的主要原因。</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>二叉搜索树</th>
+<th>B 树</th>
+<th>B+ 树</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>最大扇出</td>
+<td>2</td>
+<td>16</td>
+<td>768</td>
+</tr>
+<tr>
+<td>三层能装多少</td>
+<td>7 个节点</td>
+<td>4095 条记录</td>
+<td>884 万行</td>
+</tr>
+<tr>
+<td>一千万行要几层</td>
+<td>24 层</td>
+<td>6 层</td>
+<td>4 层</td>
+</tr>
+<tr>
+<td>范围查询</td>
+<td>中序遍历，父子之间来回跳</td>
+<td>中序遍历，父子之间来回跳</td>
+<td>定位起点，顺叶子链表走</td>
+</tr>
+<tr>
+<td>删除的维护</td>
+<td>—</td>
+<td>节点内重排，可能连锁变形</td>
+<td>摘链、改路标，结构不动</td>
+</tr>
+</tbody></table>
+<p>这张表是同一条假设下的理想满载估算。15KB 可用空间、20 字节非叶子记录都是近似值，实际树高取决于行宽、索引键长度和页的填充率，可能更高也可能更低，不能当成严格的容量上界。</p>
+<p>InnoDB 选的就是 B+ 树：一个页就是一个节点，页头的 <code>PAGE_LEVEL</code> 记它在第几层，叶子页是 0。</p>
+<hr>
+<h2 id="五、InnoDB-的索引树：一棵树就是一棵索引"><a href="#五、InnoDB-的索引树：一棵树就是一棵索引" class="headerlink" title="五、InnoDB 的索引树：一棵树就是一棵索引"></a>五、InnoDB 的索引树：一棵树就是一棵索引</h2><p>上一章把树的形状定下来了。这一章把它落到 InnoDB 的页上，看一次查询怎么走完。</p>
+<h3 id="5-1-InnoDB-的索引树长什么样"><a href="#5-1-InnoDB-的索引树长什么样" class="headerlink" title="5.1 InnoDB 的索引树长什么样"></a>5.1 InnoDB 的索引树长什么样</h3><p>一棵索引树由页组成，层与层之间靠非叶子页里的「键 + 页号」指下去。叶子页里装实际记录，非叶子页里只有路标。</p>
+<p><img src="/img/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/mysql-index-innodb-tree.png" alt="InnoDB 的三层索引树：根页和中间页只放路标，叶子页装记录，叶子之间双向相连"></p>
+<p>拿一棵能画全的小树举例。根页两条路标：键 1 指向页 30，键 7 指向页 36。页 30 三条：1 到页 10，3 到页 22，5 到页 16。页 36 一条：7 到页 8。四个叶子页分别装 1、2，3、4，5、6，7、8。</p>
+<p>从这棵树里找主键 6，分三步：</p>
+<ul>
+<li>根页二分，6 落在 1 和 7 之间，走页 30；</li>
+<li>页 30 再二分，6 不小于 5，走页 16；</li>
+<li>页 16 里找到 6。</li>
+</ul>
+<p>三次页访问，一次一层。</p>
+<p>存法上有个细节值得点一下：一条非叶子记录配一个子页，记录里的键标出的是那个子页的键值边界。所以根页两条记录就是两个子页，第 4 章那张图也是这么画的。有些教材把节点画成 n 个键夹出 n+1 个指针，那是同一棵树的另一种画法，指针和子页还是一个对一个。</p>
+<p>推论：一棵索引树的所有页都属于同一个索引，页头里有索引 ID。一棵树就是一个索引。</p>
+<h3 id="5-2-聚簇索引与二级索引"><a href="#5-2-聚簇索引与二级索引" class="headerlink" title="5.2 聚簇索引与二级索引"></a>5.2 聚簇索引与二级索引</h3><p>聚簇索引的叶子里是整行。一张表只有一棵，主键就是这棵树的排序键，也是行标识（有主键用主键；没有主键退到第一个全 <code>NOT NULL</code> 的唯一索引；连这个也没有，InnoDB 生成隐藏的 <code>row_id</code>。三种情况上一篇 6.3 讲过）。</p>
+<p>按主键查一条，走的就是这棵树：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">select</span> <span class="operator">*</span> <span class="keyword">from</span> product <span class="keyword">where</span> id <span class="operator">=</span> <span class="number">100</span>;     <span class="comment">-- 走聚簇索引：根页 → 中间页 → 叶子页</span></span><br></pre></td></tr></table></figure>
+
+<p>按第 4 章那套估算，一千万行的表这棵树是四层，所以按主键查一条是四次页访问，整行到手。</p>
+<p>按 <code>name</code> 查，得先建另一棵树，也就是二级索引。二级索引的叶子里不装整行，只装索引列和主键：</p>
+<p><img src="/img/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/mysql-index-secondary-tree.png" alt="二级索引树：叶子只装索引列和主键，非叶子页的记录带上索引列一起当路标"></p>
+<p>一条记录是 <code>name</code> 加主键两段。<code>name</code> 相同的几条按主键排，整体顺序仍是 <code>name</code> 升序。非叶子页的记录是「<code>name</code> + 主键 + 子页页号」，比聚簇索引的非叶子多出一段 <code>name</code>。</p>
+<p>两棵树的叶子装的东西不一样长。二级索引一条只有索引列加主键，一页能装更多，扇出更大，树往往比聚簇索引矮一层。下面假设二级索引三层、聚簇索引四层。</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">select</span> <span class="operator">*</span> <span class="keyword">from</span> product <span class="keyword">where</span> name <span class="operator">=</span> <span class="string">&#x27;iphone&#x27;</span>;   <span class="comment">-- 先走二级索引，再回聚簇索引</span></span><br></pre></td></tr></table></figure>
+
+<p>三次页访问，拿到的是 <code>name</code> 和主键；再拿这个主键回聚簇索引走四次，才拿到整行。一共七次。</p>
+<p><img src="/img/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/mysql-index-clustered-vs-secondary.png" alt="聚簇索引与二级索引：叶子装的东西不同，取整行要回表"></p>
+<p>第二次进那棵树就是回表。一次等值查询只回表一次，代价是四层页访问。回表次数和页访问次数是两个数，很容易混。</p>
+<p>范围查询会把这件事放大。<code>where name like &#39;a%&#39;</code> 在二级索引上扫出 1000 条，就拿到 1000 个主键，每一个都要单独回一次表。</p>
+<p>假设这 1000 个主键是 1001 到 2000：</p>
+<ul>
+<li>取到主键 1001，进聚簇索引，从根页往下走四层，找到 1001 那一行；</li>
+<li>取到主键 1007，再进聚簇索引，又从根页往下走四层，找到 1007 那一行；</li>
+<li>取到主键 1013，还是从根页走四层；</li>
+<li>……</li>
+<li>第 1000 个主键，最后再走一遍。</li>
+</ul>
+<p>同一个根页被访问了 1000 次，同样的四层被走了 1000 遍。范围查询回表贵，贵在这里：行数多只是一半，另一半是每一行都得重新走一遍树，没法像叶子链表那样顺着往下捞。</p>
+<p>两棵树的差别：</p>
+<ul>
+<li>叶子装什么：聚簇索引装整行，二级索引装索引列加主键。</li>
+<li>非叶子装什么：都是「边界键 + 子页页号」，二级索引的边界键里带着索引列。</li>
+<li>一张表有几棵：聚簇索引 1 棵，二级索引 0 到多棵。</li>
+<li>行标识：聚簇索引自己就是，二级索引只指向聚簇索引。</li>
+<li>取索引之外的列：聚簇索引已经拿到，二级索引要回表。</li>
+</ul>
+<p>如果 <code>select</code> 的列全在二级索引里（比如只查 <code>name</code>、<code>id</code>），第二次就不用去了，三次页访问收工。这是覆盖索引，第 8 章讲。</p>
+<h3 id="5-3-页分裂"><a href="#5-3-页分裂" class="headerlink" title="5.3 页分裂"></a>5.3 页分裂</h3><p>插入一条记录，先得找到它该落的位置，两种情形。</p>
+<p><strong>位置在页中间。</strong> 这一页还有空位，就把后面的记录挪一挪，腾出地方插进去。没有空位，就得拆页。</p>
+<p>一页装 1、3、5、8，已经满了。现在插 4，它排在 3 和 5 之间，可这一页没地方放。</p>
+<p>InnoDB 申请一个新页，把原页的记录分一半过去：1、3 留在原页，4、5、8 挪到新页，4 复制一份放到上层，作为指向新页的路标。</p>
+<p><img src="/img/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/mysql-index-page-split.png" alt="页分裂：插在中间要把满页拆成两页，插在最右端只追加新页"></p>
+<p>拆一页的代价，说白了是一场搬家：</p>
+<ul>
+<li>得找一块新的页空间；</li>
+<li>原页一半的记录要搬到新页；</li>
+<li>上层的路标要多一条；</li>
+<li>上层要是也满了，就得跟着拆，一路拆到根。</li>
+</ul>
+<p><strong>位置在最右端。</strong> 插进去的键比这一页所有键都大，InnoDB 不拆原来那页，直接申请一个新页写进去。原页保持满的状态，一条记录都不用挪。</p>
+<p>两种情形放一起，差在两个地方。</p>
+<p><strong>一是空间。</strong> 拆完之后两页各装一半，15 个位置只用掉 7 个左右。同样是 15 条记录，顺序插入只占 1 页，随机插入要占 2 页——同一份数据，多花一倍的页。</p>
+<p><strong>二是写入。</strong> 拆页要把原页一半的记录复制到新页，还要改上层路标；上层满了继续拆，一路拆到根。追加只写一条新记录、加一条路标，老记录一条不动。</p>
+<p>日常业务里主键用自增，插入永远落在最右端，走的是后一条路：一页填到 15&#x2F;16 才开新页，不拷贝、不浪费。</p>
+<h3 id="5-4-页合并"><a href="#5-4-页合并" class="headerlink" title="5.4 页合并"></a>5.4 页合并</h3><p>删除是反过来。</p>
+<p>页里的记录一条条被删掉，删到只剩一半以下（门槛 <code>MERGE_THRESHOLD</code>，默认 50%），这一页就空得太厉害。InnoDB 会看看前后相邻的页：两页的记录加起来装得下一页，就把它们并成一页，空出来的那一页还给表空间。</p>
+<p><img src="/img/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/mysql-index-page-merge.png" alt="页合并：两页都太空时并成一页，空出的页还给表空间"></p>
+<p>分裂和合并是同一件事的两个方向：分裂是「一页装不下」，合并是「两页都太空」。前者防止页被撑爆，后者防止页空着白占地方。</p>
+<h3 id="5-5-主键怎么选"><a href="#5-5-主键怎么选" class="headerlink" title="5.5 主键怎么选"></a>5.5 主键怎么选</h3><p>页填得满不满，受插入顺序影响，所以主键的选择有三条讲究。</p>
+<ul>
+<li><strong>短。</strong> 每个二级索引的叶子里都存着主键，主键多长，每条二级索引记录就多长。表上三个二级索引，主键从 8 字节换成 32 字节的字符串，索引占的空间跟着涨三倍。</li>
+<li><strong>递增。</strong> 插入永远落在最右端，不触发拆页，页能填到 15&#x2F;16。换成随机值（比如 UUID），每次插入都可能落在中间，一路拆页，页的平均填充率掉到一半，同样的数据多占一倍页。</li>
+<li><strong>稳定。</strong> 主键定了就不该改。改主键等于删掉一行再插一行，聚簇索引要搬家，所有二级索引也要跟着改。</li>
+</ul>
+<p>自增整数三条都满足。业务上不得不用字符串主键时，退一步：自增列做主键，字符串列加唯一索引。</p>
+<p>进到多列之前，先把索引的几种叫法理清楚，后面会一直用到。同一个索引在三个维度上各有一个名字。</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>取值</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>键的物理特性</td>
+<td>聚簇索引 &#x2F; 二级索引</td>
+<td>聚簇索引的叶子装整行，一张表只有一棵；其余都是二级索引</td>
+</tr>
+<tr>
+<td>键的约束</td>
+<td>主键索引 &#x2F; 唯一索引 &#x2F; 普通索引</td>
+<td>主键是一种唯一索引；唯一索引要求键不重复，但允许多个 NULL</td>
+</tr>
+<tr>
+<td>键的列数</td>
+<td>单列索引 &#x2F; 联合索引</td>
+<td>联合索引的键由多列依次比较</td>
+</tr>
+</tbody></table>
+<p>三个维度可以组合。<code>primary key (a, b)</code> 是聚簇的、唯一的、联合的；<code>unique key (a, b)</code> 在没有显式主键、且两列都 <code>NOT NULL</code> 时，会被 InnoDB 选成聚簇索引——具体是<strong>第一个</strong>符合条件的唯一索引——这时候它就不是二级索引了。</p>
+<hr>
+<h2 id="六、联合索引"><a href="#六、联合索引" class="headerlink" title="六、联合索引"></a>六、联合索引</h2><p>一张表经常要按几个列一起查。把这几个列放进一棵索引树，就是联合索引：一棵树，几列一起排。</p>
+<h3 id="6-1-联合索引在树上是什么样"><a href="#6-1-联合索引在树上是什么样" class="headerlink" title="6.1 联合索引在树上是什么样"></a>6.1 联合索引在树上是什么样</h3><p>在 <code>(age, phone)</code> 上建索引，还是二级索引：一棵独立的树，叶子里装索引列加主键，非叶子页装路标。</p>
+<p>区别在一条记录的键变成两段。叶子记录是 <code>age + phone + 主键</code>；非叶子记录是 <code>age + phone + 页号</code>。比较时先比 <code>age</code>、再比 <code>phone</code>，主键和页号只在最后用来定唯一位置。</p>
+<p><img src="/img/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/mysql-index-composite.png" alt="联合索引：叶子记录是 age + phone + 主键，先按 age 排，age 相同再按 phone 排"></p>
+<p>排序规则没变，还是从小到大，只是比较的东西从一列变成两列。</p>
+<p>拿三行数据看：<code>(18, 130)</code>、<code>(20, 110)</code>、<code>(18, 120)</code>。进这棵树之后的顺序是 <code>(18, 120)</code>、<code>(18, 130)</code>、<code>(20, 110)</code>——两个 18 之间按 <code>phone</code> 排，20 整体排在后面。换成按 <code>age</code> 单列建索引，那两个 18 之间没有第二层排序，谁先谁后由主键决定。</p>
+<h3 id="6-2-为什么绕过第一列就定位不了"><a href="#6-2-为什么绕过第一列就定位不了" class="headerlink" title="6.2 为什么绕过第一列就定位不了"></a>6.2 为什么绕过第一列就定位不了</h3><p>排序是按第一列做的。第一列相同的那些记录之间，第二列才有序；第一列一变，第二列重新开始。</p>
+<p><code>(a, b, c)</code> 这个索引，<code>a</code> 是全局有序的，<code>b</code> 只在 <code>a</code> 固定的那一段里有顺序，<code>c</code> 只在 <code>a</code>、<code>b</code> 都固定的那一段里有顺序。绕开 <code>a</code> 直接找 <code>b = 2</code>，<code>b</code> 在整个索引里是乱序的，按最左前缀找不到落点。</p>
+<p>能匹配的组合：</p>
+<ul>
+<li><code>where a = 1</code></li>
+<li><code>where a = 1 and b = 2</code></li>
+<li><code>where a = 1 and b = 2 and c = 3</code></li>
+</ul>
+<p><code>where</code> 里写的先后顺序不影响，优化器会按索引的列序重排条件。</p>
+<p>匹配不上的组合：</p>
+<ul>
+<li><code>where b = 2</code></li>
+<li><code>where c = 3</code></li>
+<li><code>where b = 2 and c = 3</code></li>
+</ul>
+<p>匹配不上，指的是没法用最左前缀去定位。这条索引并没有完全作废：优化器可以改成扫这棵索引的全部叶子（<code>type = index</code>），如果查询的列恰好都在索引里，比全表扫还省。MySQL 8.0 还有一种跳跃扫描（Index Skip Scan），在前导列取值很少时，它可以枚举前导列的各个取值，再在每一段里用后面的列找，等于把前面的等值列跳过去。</p>
+<p>跳跃扫描有一串适用条件，比如查询涉及的列要被索引覆盖、条件要符合特定的形式，不是前导列取值少就能用。最终启不启用由优化器按成本判断。</p>
+<p><code>where a = 1 and c = 3</code> 介于两者之间：<code>a = 1</code> 能定位，<code>c = 3</code> 定位不了，只能在定位到的记录上逐条判断。这类判断如果涉及的列在索引里，可以交给引擎在索引层做，省掉回表（索引下推的机制上一篇 6.3 讲过，这里只用它的结论：省的是回表，不省定位）。</p>
+<h3 id="6-3-范围查询：后续列为什么难以继续精确定位"><a href="#6-3-范围查询：后续列为什么难以继续精确定位" class="headerlink" title="6.3 范围查询：后续列为什么难以继续精确定位"></a>6.3 范围查询：后续列为什么难以继续精确定位</h3><p><code>where a &gt; 1 and b = 2</code>，<code>(a, b)</code> 索引。<code>a</code> 能定位，<code>b</code> 不能。</p>
+<p>原因还是排序。<code>a</code> 是范围时，<code>a = 2</code> 下面有一组 <code>b</code>，<code>a = 3</code> 下面又是新的一组 <code>b</code>。整个范围里 <code>b</code> 的顺序是 2、3、2、4 这样交错的，没法对整个范围里的 <code>b</code> 做二分。</p>
+<p><code>where a &gt;= 1 and b = 2</code> 也不改变这个结论，只是起点更精确一点。<code>(a, b)</code> 上的比较是「先 <code>a</code> 后 <code>b</code>」，所以扫描起点可以被 <code>b = 2</code> 收紧到 <code>(1, 2)</code> 这个位置，从那里往后扫。它不是把一条 SQL 拆成两次独立的索引查找：一次 <code>a = 1 and b = 2</code>、一次 <code>a &gt; 1</code>。后续列能帮助确定起点，不能让整个扫描范围内的 <code>b</code> 都满足等值。</p>
+<p><code>between 2 and 8</code> 等价于 <code>a &gt;= 2 and a &lt;= 8</code>，上下界都能用后续列收紧一点，道理同上。</p>
+<p><code>where name like &#39;j%&#39; and age = 22</code>，<code>(name, age)</code> 索引，情况更明显。<code>j%</code> 覆盖的是 <code>jack</code>、<code>james</code>、<code>john</code> 一串不同的名字，不是一个固定的 <code>name</code>，所以在这个范围里 <code>age</code> 并不全局有序：</p>
+<table>
+<thead>
+<tr>
+<th>name</th>
+<th>age</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>jack</td>
+<td>18</td>
+</tr>
+<tr>
+<td>jack</td>
+<td>22</td>
+</tr>
+<tr>
+<td>james</td>
+<td>19</td>
+</tr>
+<tr>
+<td>james</td>
+<td>22</td>
+</tr>
+<tr>
+<td>john</td>
+<td>18</td>
+</tr>
+<tr>
+<td>john</td>
+<td>22</td>
+</tr>
+</tbody></table>
+<p><code>age</code> 在整个 <code>j%</code> 范围里是 18、22、19、22、18、22，乱的。所以 <code>name</code> 负责划出扫描范围，<code>age</code> 负责在这个范围里逐条过滤，可以在索引层做（下推），不能用来定位。</p>
+<table>
+<thead>
+<tr>
+<th>查询条件（<code>(a, b, c)</code> 索引）</th>
+<th>能定位的列</th>
+<th>后续列怎么用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>a = 1</code></td>
+<td><code>a</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>a = 1 and b = 2</code></td>
+<td><code>a</code>、<code>b</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>a = 1 and b = 2 and c = 3</code></td>
+<td>三列全部</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>a = 1 and c = 3</code></td>
+<td><code>a</code></td>
+<td><code>c</code> 过滤，可下推到索引层</td>
+</tr>
+<tr>
+<td><code>a &gt; 1 and b = 2</code></td>
+<td><code>a</code></td>
+<td><code>b</code> 逐条过滤，可下推</td>
+</tr>
+<tr>
+<td><code>a &gt;= 1 and b = 2</code></td>
+<td><code>a</code>，起点可被 <code>b</code> 收紧</td>
+<td><code>b</code> 在扫描范围里过滤</td>
+</tr>
+<tr>
+<td><code>a between 2 and 8 and b = 2</code></td>
+<td><code>a</code>，上下界可被 <code>b</code> 收紧</td>
+<td>同上一行</td>
+</tr>
+<tr>
+<td><code>b = 2</code> &#x2F; <code>c = 3</code> &#x2F; <code>b = 2 and c = 3</code></td>
+<td>无</td>
+<td>扫全索引叶子，或走跳跃扫描</td>
+</tr>
+</tbody></table>
+<p>条件写对了，还有一种可能是完全用不上。下一章讲五种写法，以及它们各自卡在哪一层。</p>
+<hr>
+<h2 id="七、索引失效：五种写法，卡在哪一层"><a href="#七、索引失效：五种写法，卡在哪一层" class="headerlink" title="七、索引失效：五种写法，卡在哪一层"></a>七、索引失效：五种写法，卡在哪一层</h2><p>「索引失效」这个词混了三种情况，分开看才清楚。</p>
+<ul>
+<li><strong>第一层，能不能用索引定位。</strong> 对列做运算、左模糊、类型转换、绕过最左列，都卡在这层。</li>
+<li><strong>第二层，索引能替你做多少事。</strong> 定位之后，还能不能范围扫、能不能下推过滤、能不能覆盖、能不能省掉排序。</li>
+<li><strong>第三层，优化器选不选它。</strong> 前两层都通过，还要过成本这一关。</li>
+</ul>
+<p>下面五种写法，前三种卡在「定位」这一步，<code>or</code> 卡在整条查询的访问路径上，最后一种是索引排的顺序对不上条件。</p>
+<h3 id="7-1-左模糊：where-name-like-j"><a href="#7-1-左模糊：where-name-like-j" class="headerlink" title="7.1 左模糊：where name like &#39;%j&#39;"></a>7.1 左模糊：<code>where name like &#39;%j&#39;</code></h3><p>索引里 <code>name</code> 的排序是逐字符比的：先比第 1 个字符，相同再比第 2 个。</p>
+<p>数据是 <code>aj</code>、<code>bj</code>、<code>jack</code>、<code>james</code>、<code>john</code>，索引里的顺序就是 <code>aj</code>、<code>bj</code>、<code>jack</code>、<code>james</code>、<code>john</code>。</p>
+<p><code>%j</code> 要找「结尾是 <code>j</code>」的记录，也就是 <code>aj</code> 和 <code>bj</code>。这两条在索引里被 <code>jack</code>、<code>james</code>、<code>john</code> 隔开了：<code>j</code> 出现在第 1 个字符还是第 2 个字符，索引完全没有这个概念。</p>
+<p>要圈出一条连续的扫描区间，得先知道起点在哪。<code>%j</code> 给不出这个起点，索引里也没有「按结尾排」这个顺序。</p>
+<h3 id="7-2-对索引列做运算：where-length-name-6"><a href="#7-2-对索引列做运算：where-length-name-6" class="headerlink" title="7.2 对索引列做运算：where length(name) = 6"></a>7.2 对索引列做运算：<code>where length(name) = 6</code></h3><p>索引里存的是 <code>name</code> 的原值，按字符顺序排：<code>ac</code>、<code>bcxxasda</code>、<code>cbxzczx</code>。</p>
+<p>按长度排是另一回事：<code>ac</code>(2)、<code>cbxzczx</code>(7)、<code>bcxxasda</code>(8)。</p>
+<p>两个顺序不一样。二分每走一步都要问「目标比当前这条大还是小」，索引里能比的是字符顺序，条件要的是长度顺序，这个问题问不出口，二分就落不下去。</p>
+<p>这个例子的运算也挪不到常量侧——常量侧没有 <code>name</code>。业务确实要按长度查，只能建函数索引，或者把长度单独存一列。</p>
+<h3 id="7-3-隐式类型转换：where-phone-1300000001（phone-是-varchar）"><a href="#7-3-隐式类型转换：where-phone-1300000001（phone-是-varchar）" class="headerlink" title="7.3 隐式类型转换：where phone = 1300000001（phone 是 varchar）"></a>7.3 隐式类型转换：<code>where phone = 1300000001</code>（<code>phone</code> 是 <code>varchar</code>）</h3><p>索引树是按字符串排的：逐位比字符编码。数字比较看的是数值大小。这两种顺序不一样。</p>
+<p>先用一组短值看清两种顺序的区别。<code>code</code> 这一列存的是 <code>&#39;9&#39;</code>、<code>&#39;10&#39;</code>、<code>&#39;100&#39;</code>：</p>
+<ul>
+<li>按字符串排：<code>&#39;10&#39;</code> &lt; <code>&#39;100&#39;</code> &lt; <code>&#39;9&#39;</code>。第 1 位 <code>&#39;1&#39;</code> &lt; <code>&#39;9&#39;</code>，所以两个以 <code>1</code> 开头的排在前。</li>
+<li>按数字排：<code>9</code> &lt; <code>10</code> &lt; <code>100</code>。顺序正好反过来。</li>
+</ul>
+<p><code>where code = 9</code>（列是 <code>varchar</code>）时，列会被转成数字再比，效果上相当于：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 列被转成了数字，索引里存的却是字符串</span></span><br><span class="line"><span class="keyword">select</span> <span class="operator">*</span> <span class="keyword">from</span> t <span class="keyword">where</span> <span class="built_in">cast</span>(code <span class="keyword">as</span> <span class="keyword">double</span>) <span class="operator">=</span> <span class="number">9</span>;</span><br></pre></td></tr></table></figure>
+
+<p>树里排的是 <code>&#39;10&#39;</code>、<code>&#39;100&#39;</code>、<code>&#39;9&#39;</code> 这个字符顺序，改写之后要找的是数值 9。顺序对不上，二分找不到落点。</p>
+<p>回到 <code>phone</code>，一回事：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">select</span> <span class="operator">*</span> <span class="keyword">from</span> t <span class="keyword">where</span> phone <span class="operator">=</span> <span class="number">1300000001</span>;</span><br><span class="line"><span class="comment">-- 实际执行时等价于</span></span><br><span class="line"><span class="keyword">select</span> <span class="operator">*</span> <span class="keyword">from</span> t <span class="keyword">where</span> <span class="built_in">cast</span>(phone <span class="keyword">as</span> <span class="keyword">double</span>) <span class="operator">=</span> <span class="number">1300000001</span>;</span><br></pre></td></tr></table></figure>
+
+<p><code>phone</code> 上有索引，但条件里的 <code>phone</code> 被包进了函数，索引上那套字符串顺序用不上了。</p>
+<p>反过来写 <code>where id = &#39;130&#39;</code>（<code>id</code> 是 <code>int</code>），转的是常量，不是列：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">select</span> <span class="operator">*</span> <span class="keyword">from</span> t <span class="keyword">where</span> id <span class="operator">=</span> <span class="number">130</span>;</span><br></pre></td></tr></table></figure>
+
+<p><code>id</code> 本身没被包装，比较的还是索引里那个整数，所以照旧能定位。这一条不是绝对规则，最终还要看优化器怎么改写条件、成本算出来是多少。</p>
+<h3 id="7-4-or-一侧没有索引：where-id-1-or-age-18"><a href="#7-4-or-一侧没有索引：where-id-1-or-age-18" class="headerlink" title="7.4 or 一侧没有索引：where id = 1 or age = 18"></a>7.4 <code>or</code> 一侧没有索引：<code>where id = 1 or age = 18</code></h3><p><code>age</code> 没有索引。<code>id</code> 那一半能定位，<code>age</code> 那一半只能全表捞。</p>
+<p><code>or</code> 要的是并集，两半都得算完才能出结果。只走半边索引等于只解决了一半，剩下那一半照样全表扫，那还不如一次全表把两半一起捞出来。优化器通常就这么选。</p>
+<p>如果两边都有索引，MySQL 还有索引合并（Index Merge）：两边各走各的索引，再把结果按主键合并去重。</p>
+<h3 id="7-5-不符合最左前缀"><a href="#7-5-不符合最左前缀" class="headerlink" title="7.5 不符合最左前缀"></a>7.5 不符合最左前缀</h3><p>第 6.2 节讲过的那几种：<code>where b = 2</code>、<code>where c = 3</code>，绕过了第一列。</p>
+<p>树是按第一列排的。第一列不定，后面几列在整个索引里就是乱序，二分没有落点。</p>
+<p>这也不是「彻底用不上索引」：还能扫全索引叶子（<code>type = index</code>），前导列取值少时还可能走跳跃扫描。卡住的只是「用最左前缀定位」这一件事。</p>
+<p><strong>全索引扫描不是失效。</strong> <code>explain</code> 里 <code>type</code> 显示 <code>index</code>，意思是「把这棵索引的叶子从头到尾扫一遍」，不靠二分定位。</p>
+<p>两种场景会出现：</p>
+<ul>
+<li>查询的列都在这棵索引里，条件却绕开了最左列。<code>(a, b)</code> 索引上查 <code>where b = 2</code>，定位不了，但 <code>select a, b</code> 要的两列索引里都有，扫一遍叶子就够，不用回表。</li>
+<li>排序正好用得上某个索引。<code>order by a</code> 而 <code>a</code> 是索引第一列，扫这棵索引天然有序，省掉排序。</li>
+</ul>
+<p><code>explain</code> 的 <code>Extra</code> 会显示 <code>Using index</code>，表示只读索引就够。扫一页二级索引叶子比扫一页聚簇索引叶子便宜：一条记录只有索引列和主键，一页能装更多条。</p>
+<p>这五种都还能靠改写法或者补索引解决。真正难办的是另一种：写法完全正确，条件也命中了索引，优化器还是不走。第 8 章先算建索引要付的代价，第 9 章算优化器为什么不选。</p>
+<hr>
+<h2 id="八、建索引的取舍：能省多少页，要付多少代价"><a href="#八、建索引的取舍：能省多少页，要付多少代价" class="headerlink" title="八、建索引的取舍：能省多少页，要付多少代价"></a>八、建索引的取舍：能省多少页，要付多少代价</h2><p>前面几章都在讲索引能省页。这一章讲它的账本另一面。</p>
+<h3 id="8-1-索引的三项代价"><a href="#8-1-索引的三项代价" class="headerlink" title="8.1 索引的三项代价"></a>8.1 索引的三项代价</h3><ul>
+<li><strong>空间</strong>：一千万行，<code>(age)</code> 上一个二级索引，每条叶子记录大致是 <code>age</code> 4 字节 + 主键 8 字节 + 记录头 5 字节，再加变长和 NULL 开销，约 20 字节；一千万条就是 2 亿字节，200MB 左右。算上页内空隙和目录，实际还要多一点，加几个索引就加几个 200MB。</li>
+<li><strong>写入</strong>：每一次 <code>insert</code>、<code>update</code>、<code>delete</code>，涉及的每一棵索引树都要改：定位、插入、可能分裂、可能改分隔键。索引越多，一条写语句要动的树越多。</li>
+<li><strong>优化器</strong>：候选计划随索引数量增加，搜索空间变大。这不等于选错概率必然上升，但排查计划问题时要看的候选更多了。</li>
+</ul>
+<h3 id="8-2-哪些字段适合建索引"><a href="#8-2-哪些字段适合建索引" class="headerlink" title="8.2 哪些字段适合建索引"></a>8.2 哪些字段适合建索引</h3><p>三种特征，占得越多越值得。</p>
+<ul>
+<li><strong>区分度高</strong>：<code>count(distinct col)</code> 接近行数。等值查询能一把定位到极少数几行。</li>
+<li><strong>常作为查询条件</strong>：几个字段总一起出现，<code>age = ? and size = ?</code>，那就建 <code>(age, size)</code> 联合索引。列序按查询模式定——哪个字段经常单独查、哪个字段用来做范围、哪个字段要参与排序，综合排出来。跟 SQL 里条件的书写顺序无关，<code>where age = 18 and size = 10</code> 和 <code>where size = 10 and age = 18</code> 对同一个索引效果一样，后端也不需要按索引列序去拼 SQL。</li>
+<li><strong>常用于排序和分组</strong>：<code>order by</code>、<code>group by</code> 用得多时，索引本身有序，排序可以省掉，<code>Extra</code> 里就不会出现 <code>Using filesort</code>。文件排序通常要把命中的行收集齐再排（带 <code>limit</code> 时 MySQL 会做优先队列之类的优化，只保留前 N 行，但排序这个动作省不掉），代价随行数涨。</li>
+</ul>
+<p>两种特征要躲开。</p>
+<ul>
+<li><strong>重复度太高</strong>：性别只有两个值，查一半的行，走索引要回表一半，优化器多半选全表。这种列单独建一棵索引通常不划算；放进联合索引时，位置还是由查询模式决定——<code>(status, created)</code> 把低区分度的 <code>status</code> 放第一列很常见，等值条件先定范围，第二列直接提供顺序。</li>
+<li><strong>频繁修改</strong>：余额这类字段，每改一次所有包含它的索引树都要维护。建不建看读写比——读远多于写，维护成本能摊掉；写密集的表，多一个索引就是每笔写入的固定开销。</li>
+</ul>
+<p>低区分度有个例外：取值倾斜。拿订单表举例，<code>status</code> 只有「正常」和「异常」两个值，异常单只占 5%。</p>
+<ul>
+<li>查异常订单：<code>where status = &#39;异常&#39;</code> 命中 5%，二级索引扫出 5% 的主键，回表 5%，其余 95% 的行根本不用碰。全表扫要把 100% 的页读一遍，这里读 5% 就够。</li>
+<li>查正常订单：命中 95%，回表 95%，比顺序扫一遍全表还贵，优化器会自己放弃索引。</li>
+</ul>
+<p>同一个索引、同一列，两种查询一个划算一个不划算，差别在命中比例。这种「少数值占极少数」的列值得建，前提是业务真的会按少数值去查。</p>
+<h3 id="8-3-索引优化：前缀、覆盖、NOT-NULL"><a href="#8-3-索引优化：前缀、覆盖、NOT-NULL" class="headerlink" title="8.3 索引优化：前缀、覆盖、NOT NULL"></a>8.3 索引优化：前缀、覆盖、NOT NULL</h3><p><strong>前缀索引。</strong> 长字符串（订单号、手机号）整列进索引，一条叶子记录就二三十字节，一页装的条数就少。只取前 N 个字符，记录变小，一页能装更多，扇出变大，可能降低树高。</p>
+<p>三个代价。一是区分度可能不够：订单号前面几位往往是渠道前缀加日期，前 4 位区分度极低，优化器多半不用它。可以倒过来存（把序号部分挪到前面），让前缀变成有信息的那一段。二是拿不到完整值：索引里只存了前缀，要完整列值、或者要按完整值做校验和排序时，通常得回表。三是排序能力有限：只有前 N 个字符有序，整列的 <code>order by</code> 用不上。</p>
+<p>区分度这么算：<code>select count(distinct left(col, 8)) / count(*) from t;</code>，逐步加大 N，直到这个比值接近整列的去重比例。</p>
+<p><strong>覆盖索引。</strong> 查询要的列全在索引里，叶子就够用，不用回聚簇索引。它描述的是「索引和这条查询的关系」，跟索引有几列没关系。</p>
+<p>单列索引也能覆盖：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">create</span> index idx_name <span class="keyword">on</span> <span class="keyword">user</span>(name);</span><br><span class="line"><span class="keyword">select</span> id, name <span class="keyword">from</span> <span class="keyword">user</span> <span class="keyword">where</span> name <span class="operator">=</span> <span class="string">&#x27;Tom&#x27;</span>;</span><br></pre></td></tr></table></figure>
+
+<p>二级索引的叶子里本来就存着主键，所以 <code>id</code> 和 <code>name</code> 都在，不需要回表。联合索引只是更容易覆盖：把常用的返回列带上，一个索引能覆盖的查询更多。</p>
+<p><strong>列都声明成 NOT NULL。</strong> 每一行都带一段 NULL 位图，长度按可空列的个数算，每 8 列 1 字节（规则见上一篇 8.3）。把唯一一个可空列改成 <code>NOT NULL</code>，位图整段消失，一行省 1 字节，一千万行省 10MB。前提是业务语义允许——<code>NOT NULL</code> 首先是个约束，其次才是一点存储收益。</p>
+<table>
+<thead>
+<tr>
+<th>字段特征</th>
+<th>建议</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>区分度高、唯一</td>
+<td>建，可单独建</td>
+<td>等值查询直接定位</td>
+</tr>
+<tr>
+<td>常与别的列一起出现在条件里</td>
+<td>按查询模式排序列，建联合索引</td>
+<td>一个索引回答一组查询</td>
+</tr>
+<tr>
+<td>常做排序 &#x2F; 分组</td>
+<td>建，列序对齐排序方向</td>
+<td>省掉文件排序</td>
+</tr>
+<tr>
+<td>只有两三个取值</td>
+<td>一般不单独建</td>
+<td>回表比例高，优化器多半放弃；进联合索引时位置由查询模式定</td>
+</tr>
+<tr>
+<td>取值倾斜、少数值占极少数</td>
+<td>可以建</td>
+<td>查少数值时回表比例低</td>
+</tr>
+<tr>
+<td>频繁修改、表写密集</td>
+<td>权衡读写比后决定</td>
+<td>每次写都要维护</td>
+</tr>
+</tbody></table>
+<p>该建的建了，条件也写对了，剩下的是优化器那一关。它先把可用的访问路径列出来，再按成本挑一条。</p>
+<hr>
+<h2 id="九、优化器为什么放弃索引：成本、统计信息与-EXPLAIN"><a href="#九、优化器为什么放弃索引：成本、统计信息与-EXPLAIN" class="headerlink" title="九、优化器为什么放弃索引：成本、统计信息与 EXPLAIN"></a>九、优化器为什么放弃索引：成本、统计信息与 EXPLAIN</h2><p>第 8 章讲的是「该不该建」。这一章讲另一半：明明建了、条件也符合最左前缀，优化器还是走了全表，为什么。</p>
+<h3 id="9-1-能用不等于会选"><a href="#9-1-能用不等于会选" class="headerlink" title="9.1 能用不等于会选"></a>9.1 能用不等于会选</h3><p>优化器算的是总成本，不是「能不能用索引」。</p>
+<p>成本大致是三块：扫索引页的代价、回表的代价（这部分偏随机读）、过滤和排序的 CPU 代价。回表的行数一多，随机读那一块就压过顺序扫全表的代价。</p>
+<p>所以它看的是两件事：走索引大概要回表多少行，以及这些行在数据里是怎么分布的。</p>
+<p>这两件事都得靠估算。优化器手里只有统计信息，它推不出来某一次查询具体会落在哪些页上。「实际回表成本」和「优化器估出来的回表成本」是两回事。后者偏得远，就会出慢查询。</p>
+<h3 id="9-2-四种放弃的情形"><a href="#9-2-四种放弃的情形" class="headerlink" title="9.2 四种放弃的情形"></a>9.2 四种放弃的情形</h3><p><strong>回表的行数太多，而且散。</strong> 一次回表就是一次随机读：主键落在哪一页，就得翻到那一页去取。</p>
+<p>同样命中 30% 的行，分布不一样，代价差很远：</p>
+<ul>
+<li>命中的行集中在一段范围里，比如最近一周的订单，主键基本连在一起，回表就是翻几十个相邻的页，翻完就结束。</li>
+<li>命中的行散在整张表里，比如所有状态为「已完成」的订单，哪一页都有几条，回表等于把几乎每一页都翻开一次。</li>
+</ul>
+<p>第二种情况下，走索引等于把整张表随机翻一遍，还不如从头顺序读一遍——顺序读比随机读快一个数量级。优化器权衡的就是这件事：走索引省下的页，够不够抵掉随机读变多带来的开销。</p>
+<p>它拿什么算？<code>cardinality</code>、取值分布这些统计信息，估算出「大概要回多少行」。估得准不准看统计信息新不新。至于这些行具体落在哪些页上，那是执行时才知道的事，优化器估不出来。</p>
+<p>例外是覆盖索引：不用回表，命中比例高也可能走 <code>type = index</code>。</p>
+<p><strong>表太小。</strong> 假设行很窄、几百行的表只占一两个页。全表扫一次页访问；走二级索引至少两次（索引页加回表页）。优化器直接选全表。</p>
+<p><strong>统计信息过期或分布倾斜。</strong> <code>cardinality</code> 是采样估出来的，默认采 20 个页。数据倾斜严重，或者刚经过大批量增删改而统计信息还没更新，估出来的行数会偏得很远，把「只命中几条」误判成「要扫大半张表」。</p>
+<p><code>analyze table 表名</code> 会重新采样，执行完再看 <code>explain</code>，计划有可能回到索引。它不保证一定变——估算方法没变，落到的还是估计值。</p>
+<p><strong>还要额外排序。</strong> <code>where</code> 用 <code>a</code> 索引过滤，<code>order by b</code> 却没有索引，就得先回表拿齐行再排（<code>Using filesort</code>）。如果另一个索引能直接提供所需的排序顺序，优化器可能选择扫那个索引，在扫描过程中完成过滤，省掉额外排序。带 <code>limit</code> 时这种权衡更常见：为了少排序，放弃过滤性更好的索引，改扫 <code>order by</code> 那一列上的索引。</p>
+<h3 id="9-3-type-的六种常见访问类型"><a href="#9-3-type-的六种常见访问类型" class="headerlink" title="9.3 type 的六种常见访问类型"></a>9.3 <code>type</code> 的六种常见访问类型</h3><p><code>explain</code> 的七列含义上一篇第 5 章给过表，这里只看 <code>type</code> 这一列最常见的六种，从粗到细。</p>
+<table>
+<thead>
+<tr>
+<th><code>type</code></th>
+<th>扫什么</th>
+<th>典型场景</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>ALL</code></td>
+<td>聚簇索引的全部叶子页</td>
+<td>没条件、条件没索引、优化器放弃索引</td>
+</tr>
+<tr>
+<td><code>index</code></td>
+<td>某个索引的全部叶子页</td>
+<td>覆盖索引但无法定位；扫的常是最小的那棵二级索引</td>
+</tr>
+<tr>
+<td><code>range</code></td>
+<td>索引上的一个或多个范围</td>
+<td><code>&gt;</code>、<code>&lt;</code>、<code>between</code>、<code>in</code>、前缀 <code>like</code></td>
+</tr>
+<tr>
+<td><code>ref</code></td>
+<td>索引上键相等的若干条</td>
+<td>普通索引等值，可能多条</td>
+</tr>
+<tr>
+<td><code>eq_ref</code></td>
+<td>关联时用唯一索引完整匹配到一条</td>
+<td>多表关联，关联键是主键或非空唯一索引，且是完整匹配</td>
+</tr>
+<tr>
+<td><code>const</code></td>
+<td>一条，且在优化阶段就能定下来</td>
+<td>完整匹配主键或非空唯一索引与常量</td>
+</tr>
+</tbody></table>
+<p>这六种反映的是定位方式的粗细，不代表实际访问行数的严格排名。<code>age &gt; 99</code> 可能只命中一条，<code>age = 18</code> 可能命中十万条，前者是 <code>range</code>，后者是 <code>ref</code>。判断一条查询快不快，还要看 <code>rows</code>、<code>filtered</code>、<code>Extra</code> 和实际执行情况。</p>
+<p><code>Extra</code> 里三个值配合看：<code>Using index</code> 是覆盖索引，不回表；<code>Using index condition</code> 是索引下推，过滤在索引层做；<code>Using filesort</code> 是额外排序，索引的顺序没用上。</p>
+<p>普通 <code>explain</code> 给的是估算的计划和行数。想看到实际执行了几行、每个节点花了多久，用 <code>explain analyze</code>——它会真的把语句跑一遍，输出每个算子的实际行数、循环次数和耗时。排查「优化器估的和实际差多远」时，这个比 <code>explain</code> 有用。</p>
+<h3 id="9-4-force-index：用索引提示对比不同执行计划"><a href="#9-4-force-index：用索引提示对比不同执行计划" class="headerlink" title="9.4 force index：用索引提示对比不同执行计划"></a>9.4 <code>force index</code>：用索引提示对比不同执行计划</h3><p><code>explain</code> 看到优化器选了 <code>ALL</code>，想验证走索引到底能快多少，可以用 <code>force index</code> 指定索引：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">explain <span class="keyword">select</span> <span class="operator">*</span> <span class="keyword">from</span> product force index(idx_name) <span class="keyword">where</span> name <span class="operator">=</span> <span class="string">&#x27;iphone&#x27;</span>;</span><br></pre></td></tr></table></figure>
+
+<p>拿两次 <code>explain</code> 的 <code>rows</code> 和实际耗时对比，就能看出这次选择差了多少、差在哪里。</p>
+<p>生产上不建议长期留着 <code>force index</code>。它限制的是索引选择，执行计划的其他部分仍然由优化器决定；数据分布一变，被钉死的那个索引可能反而是最差的选择，而查询改了之后这个提示也不会自动失效。</p>
+<hr>
+<h2 id="十、深分页与单表容量"><a href="#十、深分页与单表容量" class="headerlink" title="十、深分页与单表容量"></a>十、深分页与单表容量</h2><h3 id="10-1-limit-不是跳过去，是丢掉"><a href="#10-1-limit-不是跳过去，是丢掉" class="headerlink" title="10.1 limit 不是跳过去，是丢掉"></a>10.1 <code>limit</code> 不是跳过去，是丢掉</h3><p><code>limit 600000, 10</code> 的执行过程跟直觉不一样：它从头开始取，取够 600010 行，前 600000 行逐条丢掉，留下最后 10 行。</p>
+<p>如果走的是聚簇索引，这 60 万行是完整的行，读的页多；如果走的是非覆盖的二级索引、逐条回表，那就是 60 万次回表。回表次数一多，优化器可能干脆放弃二级索引改全表扫——两条路都慢。</p>
+<p><code>offset</code> 越大越慢，慢在被丢掉的那一段。留下的 10 行代价不变，前面的 60 万行才是开销。</p>
+<h3 id="10-2-游标分页"><a href="#10-2-游标分页" class="headerlink" title="10.2 游标分页"></a>10.2 游标分页</h3><p><strong>思路。</strong> 记住上一页最后一条的排序键，下一页从它后面接着取，不再从头数一遍。</p>
+<p><strong>最简单的形式，按主键排。</strong></p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 上一页最后一条 id = 1024</span></span><br><span class="line"><span class="keyword">select</span> <span class="operator">*</span> <span class="keyword">from</span> orders</span><br><span class="line"><span class="keyword">where</span> id <span class="operator">&lt;</span> <span class="number">1024</span></span><br><span class="line"><span class="keyword">order</span> <span class="keyword">by</span> id <span class="keyword">desc</span></span><br><span class="line">limit <span class="number">10</span>;</span><br></pre></td></tr></table></figure>
+
+<p>主键唯一、递增，<code>id &lt; 1024</code> 直接定位到这一条之后，顺索引取 10 条就停，10 次回表，前面那 60 万行根本不用碰。</p>
+<p><strong>换成业务排序字段，问题就来了。</strong> 按创建时间倒序：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">select</span> <span class="operator">*</span> <span class="keyword">from</span> orders</span><br><span class="line"><span class="keyword">where</span> created <span class="operator">&lt;</span> <span class="string">&#x27;2026-12-01 10:00:00&#x27;</span></span><br><span class="line"><span class="keyword">order</span> <span class="keyword">by</span> created <span class="keyword">desc</span></span><br><span class="line">limit <span class="number">10</span>;</span><br></pre></td></tr></table></figure>
+
+<p><code>created</code> 不唯一。假设上一页末条是 <code>10:00:00</code>，同一秒还有另外两笔订单，这三条一起排在边界上。条件写 <code>&lt; 10:00:00</code>，那两笔同秒的记录被整段跳过——它们既不在上一页，也不在下一页，直接漏了。</p>
+<p><strong>解决办法，把唯一键加进排序键。</strong></p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 上一页末条是 (created = &#x27;2026-12-01 10:00:00&#x27;, id = 1024)</span></span><br><span class="line"><span class="keyword">select</span> <span class="operator">*</span> <span class="keyword">from</span> orders</span><br><span class="line"><span class="keyword">where</span> (created, id) <span class="operator">&lt;</span> (<span class="string">&#x27;2026-12-01 10:00:00&#x27;</span>, <span class="number">1024</span>)</span><br><span class="line"><span class="keyword">order</span> <span class="keyword">by</span> created <span class="keyword">desc</span>, id <span class="keyword">desc</span></span><br><span class="line">limit <span class="number">10</span>;</span><br></pre></td></tr></table></figure>
+
+<p><code>(created, id) &lt; (...)</code> 是行值比较，等价于 <code>created &lt; &#39;2026-12-01 10:00:00&#39; or (created = &#39;2026-12-01 10:00:00&#39; and id &lt; 1024)</code>。</p>
+<p>这样「同一秒」的几条靠 <code>id</code> 排出确定顺序，边界按 <code>(created, id)</code> 这一对来切，一条不漏、一条不重。</p>
+<p>有 <code>(created, id)</code> 上的联合索引时，这条 SQL 直接定位到边界之后，取 10 条就停。</p>
+<p><strong>前提。</strong></p>
+<ul>
+<li>排序字段上得有索引，而且要和 <code>order by</code> 的字段、顺序一致，否则定位不了，这条 SQL 用不上这个方案。</li>
+<li>只能往下翻，不能跳到第 500 页——客户端手里没有第 499 页末条的键。要做页码跳转，得用下面那种。</li>
+</ul>
+<h3 id="10-3-延迟关联"><a href="#10-3-延迟关联" class="headerlink" title="10.3 延迟关联"></a>10.3 延迟关联</h3><p>需要跳页时用。</p>
+<p><strong>思路。</strong> 深分页慢，慢在「取出 60 万行完整数据，再丢掉 599990 行」。那就先只取 10 个主键，再拿这 10 个主键去取整行——被丢掉的那 60 万行只剩下主键，代价小得多。</p>
+<p><strong>实现。</strong></p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">select</span> o.<span class="operator">*</span> <span class="keyword">from</span> orders o</span><br><span class="line"><span class="keyword">join</span> (</span><br><span class="line">  <span class="keyword">select</span> id <span class="keyword">from</span> orders <span class="keyword">order</span> <span class="keyword">by</span> created <span class="keyword">desc</span>, id <span class="keyword">desc</span> limit <span class="number">600000</span>, <span class="number">10</span></span><br><span class="line">) x <span class="keyword">on</span> o.id <span class="operator">=</span> x.id</span><br><span class="line"><span class="keyword">order</span> <span class="keyword">by</span> o.created <span class="keyword">desc</span>, o.id <span class="keyword">desc</span>;</span><br></pre></td></tr></table></figure>
+
+<p>内层只查 <code>id</code>，数到第 60 万零一条，取 10 个；外层拿这 10 个 <code>id</code> 回表取整行。</p>
+<p><strong>排序字段同样要带唯一键。</strong> 理由和 10.2 一样：不带的话，第 60 万行附近那一段里同秒的几条谁前谁后不确定，同一个页码翻两次可能拿到不同的 10 条。</p>
+<p><strong>两个细节。</strong></p>
+<ul>
+<li>外层要再写一次 <code>order by</code>。子查询是排好序了，但 join 之后输出顺序不保证还是那个顺序。</li>
+<li>内层只查 <code>id</code> 才有意义的前提，是有索引覆盖 <code>created</code>、<code>id</code> 并按这个顺序排。没有这样的索引，内层自己就要回表，等于白折腾。</li>
+</ul>
+<p><strong>省掉的和没省掉的。</strong> 省掉的是 60 万次回表，没省掉的是 60 万行的扫描——内层还是得顺着索引数过去 60 万条。千万级表上它依然不快，只是把「读 60 万整行」换成「读 60 万个索引项」。</p>
+<h3 id="10-4-单表能放多少行"><a href="#10-4-单表能放多少行" class="headerlink" title="10.4 单表能放多少行"></a>10.4 单表能放多少行</h3><p>先算一棵三层 B+ 树能装多少行。</p>
+<p>一页 16KB，扣掉页头页尾和页目录，可用约 15KB。</p>
+<ul>
+<li>非叶子页存「主键 + 子页页号」，一条约 20 字节。<code>15KB ÷ 20B ≈ 768</code>，一页能放 768 个分叉。</li>
+<li>叶子页存整行，一行 1KB，一页 15 行。</li>
+<li>三层：<code>768 × 768 × 15 ≈ 884 万</code>行。</li>
+<li>四层：<code>768³ × 15 ≈ 68 亿</code>行。</li>
+</ul>
+<p>「单表不超过两千万」这个流传很广的数字，出处就是这道算式，只是假设不同：非叶子记录按 12 字节算（8 字节 bigint 主键 + 4 字节页号），一页能放 1170 条；一行 1KB、一页 16 行；三层就是 <code>1170 × 1170 × 16 ≈ 2190 万</code>。</p>
+<p>884 万和 2190 万差一倍多，量级都是千万。所以这个数字只能当参考，不能当红线：</p>
+<ul>
+<li>行宽翻倍，每页行数减半，能装的行数跟着减半；</li>
+<li>主键从 8 字节的 <code>bigint</code> 换成 32 字节的字符串，非叶子一条变成 41 字节左右，扇出从 768 掉到 370，三层能装的少一半；</li>
+<li>表上多加几个二级索引，不影响聚簇索引的层数，但磁盘和内存的占用是另一回事。</li>
+</ul>
+<p>这道算式真正说明的是：<strong>扇出够大，千万级数据量的 B+ 树也只有三到四层</strong>，一次点查最多读三四个页。至于一张表放多少行合适，还要看查询模式、写入压力、索引数量和维护成本，没有统一的天花板。</p>
+<h3 id="10-5-count-是怎么数的"><a href="#10-5-count-是怎么数的" class="headerlink" title="10.5 count 是怎么数的"></a>10.5 <code>count</code> 是怎么数的</h3><p><code>count()</code> 是聚合函数，作用只有一个：统计「参数不为 NULL 的行数」。括号里写什么，决定它要去判断什么。</p>
+<p>**<code>count(*)</code>**：括号里是通配符，意思「这一行存在就算一个」，不需要读任何列的值。优化器会把它改写成 <code>count(0)</code>——每行拿一个常量 0 来数，常量恒不为 NULL，所以等于数行。</p>
+<p>**<code>count(1)</code>**：每行放一个常量 1，也不读列，语义和 <code>count(*)</code> 完全一样。两者执行路径相同，没有性能差别。</p>
+<p>**<code>count(列)</code>**：要判断这一列是不是 NULL，所以得拿到这一列的值。列上有索引时可以只扫索引，不必读整行；列上没索引，就落到扫聚簇索引。</p>
+<p>**<code>count(主键)</code>**：主键不允许为 NULL，结果和 <code>count(*)</code> 一致。它不一定更慢——主键值在每一棵二级索引的叶子里都存着，优化器可以挑一棵最小的二级索引来数，连聚簇索引都不碰。</p>
+<table>
+<thead>
+<tr>
+<th>写法</th>
+<th>数什么</th>
+<th>读列值吗</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>count(*)</code></td>
+<td>行数</td>
+<td>不读，按行计数</td>
+</tr>
+<tr>
+<td><code>count(1)</code></td>
+<td>行数</td>
+<td>不读</td>
+</tr>
+<tr>
+<td><code>count(主键)</code></td>
+<td>行数（主键非空）</td>
+<td>不用读整行，可走二级索引</td>
+</tr>
+<tr>
+<td><code>count(可空列)</code></td>
+<td>该列非 NULL 的行数</td>
+<td>要判断 NULL</td>
+</tr>
+</tbody></table>
+<p>看执行计划里的 <code>Extra</code>：出现 <code>Using index</code> 说明只扫了索引、没回表。至于快慢，表大到几百万行以上，哪种写法都得扫一遍，差别只在扫哪棵树、每页能装多少条。</p>
+<hr>
+<h2 id="十一、总结"><a href="#十一、总结" class="headerlink" title="十一、总结"></a>十一、总结</h2><p>回到开头的问题：一条 SQL 要落到某一行，它要定位几次，每次碰几个页。</p>
+<ul>
+<li>页内这一层：记录在链表里按索引键有序，页目录把记录切成 4 到 8 条一组，槽指向组内最后一条的偏移；二分落进一个组，组内再顺序比几步。一页几十行，不用扫。</li>
+<li>页间这一层：页按 B+ 树组织，非叶子页只存分隔键和页号，扇出可以到几百，三层覆盖近千万行、千万级要四层。层数决定一次点查最多碰几个页。</li>
+<li>索引的种类：聚簇索引叶子装整行；二级索引叶子装索引列加主键，非叶子比聚簇索引的非叶子多出索引列。取二级索引里没有的列要回表，一次回表等于在聚簇索引里再走一次树。</li>
+<li>索引的维护：顺序插入把页填到 15&#x2F;16，中间的插入会把满页拆开，分裂点在哪由插入位置决定。主键优先选短小、稳定、趋势递增的。</li>
+<li>索引的选择：联合索引按列依次排序，只有从最左列开始连续命中才能定位；定位不了不等于索引没用，还能全索引扫描、跳跃扫描、下推过滤、覆盖。对列做运算、类型转换、左模糊、<code>or</code> 缺一侧索引，都会让定位这一步断掉；就算都过了，还要过优化器那一关——回表行数太多且散、表太小、统计信息过期、还要额外排序，它都可能放弃索引。</li>
+<li>索引的边界：<code>limit</code> 深翻页要把前面全读一遍再丢掉，深分页靠游标或延迟关联；单表能放多少行由扇出、行宽和业务负载共同决定，容量算式只是其中一项。</li>
+</ul>
+<p>一条查询从「不知道在哪」到「拿到这一行」，中间只发生了两件事：在树里逐层缩小页的范围，在页里二分缩小记录的范围。索引的所有设计——主键的长短、列的先后、前缀取几位、要不要覆盖——改的都是这两步要碰多少个页；每省一次页访问，都要在空间、写入维护或另一次访问上找补回来。</p>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://LI-S-H.github.io">青山木</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://li-s-h.github.io/2026/12/11/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/">https://li-s-h.github.io/2026/12/11/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://LI-S-H.github.io" target="_blank">青山木</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/MySQL/">MySQL</a><a class="post-meta__tags" href="/tags/InnoDB/">InnoDB</a><a class="post-meta__tags" href="/tags/B-%E6%A0%91/">B+ 树</a><a class="post-meta__tags" href="/tags/%E7%B4%A2%E5%BC%95/">索引</a><a class="post-meta__tags" href="/tags/%E5%9B%9E%E8%A1%A8/">回表</a><a class="post-meta__tags" href="/tags/%E6%9C%80%E5%B7%A6%E5%89%8D%E7%BC%80/">最左前缀</a><a class="post-meta__tags" href="/tags/%E7%B4%A2%E5%BC%95%E5%A4%B1%E6%95%88/">索引失效</a></div><div class="post-share"><div class="social-share" data-image="/img/title-picture/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD.png" data-sites="facebook,x,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related full-width" href="/2026/12/09/MySQL%20%E5%9F%BA%E7%A1%80%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%B8%80%E6%9D%A1%20SQL%20%E7%9A%84%E6%89%A7%E8%A1%8C%E6%B5%81%E7%A8%8B%E4%B8%8E%20InnoDB%20%E5%AD%98%E5%82%A8%E7%BB%93%E6%9E%84/" title="MySQL 基础全解：一条 SQL 的执行流程与 InnoDB 存储结构"><img class="cover" src="/img/title-picture/MySQL%20%E5%9F%BA%E7%A1%80%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%B8%80%E6%9D%A1%20SQL%20%E7%9A%84%E6%89%A7%E8%A1%8C%E6%B5%81%E7%A8%8B%E4%B8%8E%20InnoDB%20%E5%AD%98%E5%82%A8%E7%BB%93%E6%9E%84.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">MySQL 基础全解：一条 SQL 的执行流程与 InnoDB 存储结构</div></div><div class="info-2"><div class="info-item-1">从「一句 select 打给 MySQL 内部发生了什么」出发，按一条 SQL 的实际走向拆开三层结构与六个组件：连接器怎么建立并回收连接、查询缓存为什么被 8.0 删掉、解析器与预处理器怎么把 SQL 变成语法树、优化器按什么成本定执行计划、执行器如何以记录为单位取数并把过滤下推到索引；再从记录往下走到磁盘，讲表空间、段、区、页、行的层级，页为什么是 16KB，区为什么按 1MB 分配，Compact 行格式的每一段字节、NULL 位图的算法、三个隐藏字段，以及行溢出的两种处理方式。</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/2026/12/09/MySQL%20%E5%9F%BA%E7%A1%80%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%B8%80%E6%9D%A1%20SQL%20%E7%9A%84%E6%89%A7%E8%A1%8C%E6%B5%81%E7%A8%8B%E4%B8%8E%20InnoDB%20%E5%AD%98%E5%82%A8%E7%BB%93%E6%9E%84/" title="MySQL 基础全解：一条 SQL 的执行流程与 InnoDB 存储结构"><img class="cover" src="/img/title-picture/MySQL%20%E5%9F%BA%E7%A1%80%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%B8%80%E6%9D%A1%20SQL%20%E7%9A%84%E6%89%A7%E8%A1%8C%E6%B5%81%E7%A8%8B%E4%B8%8E%20InnoDB%20%E5%AD%98%E5%82%A8%E7%BB%93%E6%9E%84.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-09</div><div class="info-item-2">MySQL 基础全解：一条 SQL 的执行流程与 InnoDB 存储结构</div></div><div class="info-2"><div class="info-item-1">从「一句 select 打给 MySQL 内部发生了什么」出发，按一条 SQL 的实际走向拆开三层结构与六个组件：连接器怎么建立并回收连接、查询缓存为什么被 8.0 删掉、解析器与预处理器怎么把 SQL 变成语法树、优化器按什么成本定执行计划、执行器如何以记录为单位取数并把过滤下推到索引；再从记录往下走到磁盘，讲表空间、段、区、页、行的层级，页为什么是 16KB，区为什么按 1MB 分配，Compact 行格式的每一段字节、NULL 位图的算法、三个隐藏字段，以及行溢出的两种处理方式。</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/%E5%A4%B4%E5%83%8F.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">青山木</div><div class="author-info-description">正在学习Java后端开发＋智能体开发，希望能与大家多多交流</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">129</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">331</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">16</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/LI-S-H"><i class="fab fa-github"></i><span>Follow Me</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/LI-S-H" target="_blank" title="Github"><i class="fab fa-github" style="color: #24292e;"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">欢迎来到我的博客，记录学习与成长的点滴。</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E4%B8%80%E6%AC%A1%E6%9F%A5%E8%AF%A2%E8%A6%81%E5%AE%9A%E4%BD%8D%E4%B8%A4%E6%AC%A1"><span class="toc-text">一、一次查询要定位两次</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E9%A1%B5%E7%9A%84%E7%BB%93%E6%9E%84"><span class="toc-text">二、页的结构</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#2-1-%E6%96%87%E4%BB%B6%E5%A4%B4%EF%BC%9A%E8%BF%99%E9%A1%B5%E6%98%AF%E8%B0%81%EF%BC%8C%E5%AE%83%E7%9A%84%E5%89%8D%E5%90%8E%E9%82%BB%E5%B1%85%E6%98%AF%E8%B0%81"><span class="toc-text">2.1 文件头：这页是谁，它的前后邻居是谁</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-2-%E9%A1%B5%E5%A4%B4%EF%BC%9A%E8%BF%99%E9%A1%B5%E7%8E%B0%E5%9C%A8%E8%A3%85%E4%BA%86%E5%A4%9A%E5%B0%91"><span class="toc-text">2.2 页头：这页现在装了多少</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-3-%E6%9C%80%E5%B0%8F%E8%AE%B0%E5%BD%95%E4%B8%8E%E6%9C%80%E5%A4%A7%E8%AE%B0%E5%BD%95%EF%BC%9A%E4%B8%A4%E6%9D%A1%E4%B8%8D%E5%AD%98%E6%95%B0%E6%8D%AE%E7%9A%84%E8%AE%B0%E5%BD%95"><span class="toc-text">2.3 最小记录与最大记录：两条不存数据的记录</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-4-%E7%94%A8%E6%88%B7%E8%AE%B0%E5%BD%95%E4%B8%8E%E7%A9%BA%E9%97%B2%E7%A9%BA%E9%97%B4%EF%BC%9A%E7%9C%9F%E6%AD%A3%E8%A3%85%E8%A1%8C%E7%9A%84%E4%B8%A4%E6%AE%B5"><span class="toc-text">2.4 用户记录与空闲空间：真正装行的两段</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-5-%E6%96%87%E4%BB%B6%E5%B0%BE%EF%BC%9A%E5%88%A4%E6%96%AD%E8%BF%99%E9%A1%B5%E6%98%AF%E4%B8%8D%E6%98%AF%E5%AE%8C%E6%95%B4%E7%9A%84"><span class="toc-text">2.5 文件尾：判断这页是不是完整的</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-6-%E9%A1%B5%E4%B8%8E%E9%A1%B5%E4%B9%8B%E9%97%B4%EF%BC%9A%E4%B8%80%E6%9D%A1%E5%8F%8C%E5%90%91%E9%93%BE%E8%A1%A8"><span class="toc-text">2.6 页与页之间：一条双向链表</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E9%A1%B5%E7%9B%AE%E5%BD%95%EF%BC%9A%E8%AE%A9%E9%A1%B5%E5%86%85%E7%9A%84%E9%93%BE%E8%A1%A8%E6%94%AF%E6%8C%81%E4%BA%8C%E5%88%86"><span class="toc-text">三、页目录：让页内的链表支持二分</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#3-1-%E5%88%86%E7%BB%84%EF%BC%9A%E6%AF%8F-4-%E5%88%B0-8-%E6%9D%A1%E4%B8%80%E7%BB%84"><span class="toc-text">3.1 分组：每 4 到 8 条一组</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-2-%E4%BA%8C%E5%88%86%EF%BC%9A%E5%85%88%E8%90%BD%E5%88%B0%E7%BB%84%EF%BC%8C%E5%86%8D%E5%9C%A8%E7%BB%84%E5%86%85%E6%AF%94"><span class="toc-text">3.2 二分：先落到组，再在组内比</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-3-%E8%AE%B0%E5%BD%95%E5%88%A0%E9%99%A4%E4%B8%8E%E9%A1%B5%E7%9B%AE%E5%BD%95%E7%9A%84%E7%BB%B4%E6%8A%A4"><span class="toc-text">3.3 记录删除与页目录的维护</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81B-%E6%A0%91%EF%BC%9A%E6%8A%8A%E4%B8%AD%E9%97%B4%E5%80%BC%E6%8E%A8%E4%B8%8A%E5%8E%BB%EF%BC%8C%E9%A1%B5%E4%B8%8E%E9%A1%B5%E4%B9%8B%E9%97%B4%E4%B9%9F%E8%83%BD%E4%BA%8C%E5%88%86"><span class="toc-text">四、B+ 树：把中间值推上去，页与页之间也能二分</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#4-1-%E4%BA%8C%E5%88%86%E7%9A%84%E4%BB%A3%E4%BB%B7%E6%98%AF%E8%A6%81%E8%83%BD%E8%B7%B3%EF%BC%8C%E8%B7%B3%E7%9A%84%E5%8A%9E%E6%B3%95%E6%98%AF%E6%8A%8A%E4%B8%AD%E9%97%B4%E5%80%BC%E6%8F%90%E4%B8%8A%E6%9D%A5"><span class="toc-text">4.1 二分的代价是要能跳，跳的办法是把中间值提上来</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-2-B-%E6%A0%91%EF%BC%9A%E4%B8%80%E4%B8%AA%E8%8A%82%E7%82%B9%E6%94%BE%E4%B8%80%E7%BB%84%E9%94%AE"><span class="toc-text">4.2 B 树：一个节点放一组键</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-3-B-%E6%A0%91%EF%BC%9A%E6%8A%8A%E8%AE%B0%E5%BD%95%E6%8C%AA%E5%88%B0%E5%8F%B6%E5%AD%90%EF%BC%8C%E9%9D%9E%E5%8F%B6%E5%AD%90%E5%8F%AA%E7%95%99%E8%B7%AF%E6%A0%87"><span class="toc-text">4.3 B+ 树：把记录挪到叶子，非叶子只留路标</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-4-%E4%B8%BA%E4%BB%80%E4%B9%88%E9%80%89%E7%94%A8-B-%E6%A0%91"><span class="toc-text">4.4 为什么选用 B+ 树</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81InnoDB-%E7%9A%84%E7%B4%A2%E5%BC%95%E6%A0%91%EF%BC%9A%E4%B8%80%E6%A3%B5%E6%A0%91%E5%B0%B1%E6%98%AF%E4%B8%80%E6%A3%B5%E7%B4%A2%E5%BC%95"><span class="toc-text">五、InnoDB 的索引树：一棵树就是一棵索引</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#5-1-InnoDB-%E7%9A%84%E7%B4%A2%E5%BC%95%E6%A0%91%E9%95%BF%E4%BB%80%E4%B9%88%E6%A0%B7"><span class="toc-text">5.1 InnoDB 的索引树长什么样</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-2-%E8%81%9A%E7%B0%87%E7%B4%A2%E5%BC%95%E4%B8%8E%E4%BA%8C%E7%BA%A7%E7%B4%A2%E5%BC%95"><span class="toc-text">5.2 聚簇索引与二级索引</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-3-%E9%A1%B5%E5%88%86%E8%A3%82"><span class="toc-text">5.3 页分裂</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-4-%E9%A1%B5%E5%90%88%E5%B9%B6"><span class="toc-text">5.4 页合并</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-5-%E4%B8%BB%E9%94%AE%E6%80%8E%E4%B9%88%E9%80%89"><span class="toc-text">5.5 主键怎么选</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E8%81%94%E5%90%88%E7%B4%A2%E5%BC%95"><span class="toc-text">六、联合索引</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#6-1-%E8%81%94%E5%90%88%E7%B4%A2%E5%BC%95%E5%9C%A8%E6%A0%91%E4%B8%8A%E6%98%AF%E4%BB%80%E4%B9%88%E6%A0%B7"><span class="toc-text">6.1 联合索引在树上是什么样</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-2-%E4%B8%BA%E4%BB%80%E4%B9%88%E7%BB%95%E8%BF%87%E7%AC%AC%E4%B8%80%E5%88%97%E5%B0%B1%E5%AE%9A%E4%BD%8D%E4%B8%8D%E4%BA%86"><span class="toc-text">6.2 为什么绕过第一列就定位不了</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-3-%E8%8C%83%E5%9B%B4%E6%9F%A5%E8%AF%A2%EF%BC%9A%E5%90%8E%E7%BB%AD%E5%88%97%E4%B8%BA%E4%BB%80%E4%B9%88%E9%9A%BE%E4%BB%A5%E7%BB%A7%E7%BB%AD%E7%B2%BE%E7%A1%AE%E5%AE%9A%E4%BD%8D"><span class="toc-text">6.3 范围查询：后续列为什么难以继续精确定位</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E7%B4%A2%E5%BC%95%E5%A4%B1%E6%95%88%EF%BC%9A%E4%BA%94%E7%A7%8D%E5%86%99%E6%B3%95%EF%BC%8C%E5%8D%A1%E5%9C%A8%E5%93%AA%E4%B8%80%E5%B1%82"><span class="toc-text">七、索引失效：五种写法，卡在哪一层</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#7-1-%E5%B7%A6%E6%A8%A1%E7%B3%8A%EF%BC%9Awhere-name-like-j"><span class="toc-text">7.1 左模糊：where name like &#39;%j&#39;</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-2-%E5%AF%B9%E7%B4%A2%E5%BC%95%E5%88%97%E5%81%9A%E8%BF%90%E7%AE%97%EF%BC%9Awhere-length-name-6"><span class="toc-text">7.2 对索引列做运算：where length(name) &#x3D; 6</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-3-%E9%9A%90%E5%BC%8F%E7%B1%BB%E5%9E%8B%E8%BD%AC%E6%8D%A2%EF%BC%9Awhere-phone-1300000001%EF%BC%88phone-%E6%98%AF-varchar%EF%BC%89"><span class="toc-text">7.3 隐式类型转换：where phone &#x3D; 1300000001（phone 是 varchar）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-4-or-%E4%B8%80%E4%BE%A7%E6%B2%A1%E6%9C%89%E7%B4%A2%E5%BC%95%EF%BC%9Awhere-id-1-or-age-18"><span class="toc-text">7.4 or 一侧没有索引：where id &#x3D; 1 or age &#x3D; 18</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-5-%E4%B8%8D%E7%AC%A6%E5%90%88%E6%9C%80%E5%B7%A6%E5%89%8D%E7%BC%80"><span class="toc-text">7.5 不符合最左前缀</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AB%E3%80%81%E5%BB%BA%E7%B4%A2%E5%BC%95%E7%9A%84%E5%8F%96%E8%88%8D%EF%BC%9A%E8%83%BD%E7%9C%81%E5%A4%9A%E5%B0%91%E9%A1%B5%EF%BC%8C%E8%A6%81%E4%BB%98%E5%A4%9A%E5%B0%91%E4%BB%A3%E4%BB%B7"><span class="toc-text">八、建索引的取舍：能省多少页，要付多少代价</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#8-1-%E7%B4%A2%E5%BC%95%E7%9A%84%E4%B8%89%E9%A1%B9%E4%BB%A3%E4%BB%B7"><span class="toc-text">8.1 索引的三项代价</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#8-2-%E5%93%AA%E4%BA%9B%E5%AD%97%E6%AE%B5%E9%80%82%E5%90%88%E5%BB%BA%E7%B4%A2%E5%BC%95"><span class="toc-text">8.2 哪些字段适合建索引</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#8-3-%E7%B4%A2%E5%BC%95%E4%BC%98%E5%8C%96%EF%BC%9A%E5%89%8D%E7%BC%80%E3%80%81%E8%A6%86%E7%9B%96%E3%80%81NOT-NULL"><span class="toc-text">8.3 索引优化：前缀、覆盖、NOT NULL</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B9%9D%E3%80%81%E4%BC%98%E5%8C%96%E5%99%A8%E4%B8%BA%E4%BB%80%E4%B9%88%E6%94%BE%E5%BC%83%E7%B4%A2%E5%BC%95%EF%BC%9A%E6%88%90%E6%9C%AC%E3%80%81%E7%BB%9F%E8%AE%A1%E4%BF%A1%E6%81%AF%E4%B8%8E-EXPLAIN"><span class="toc-text">九、优化器为什么放弃索引：成本、统计信息与 EXPLAIN</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#9-1-%E8%83%BD%E7%94%A8%E4%B8%8D%E7%AD%89%E4%BA%8E%E4%BC%9A%E9%80%89"><span class="toc-text">9.1 能用不等于会选</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#9-2-%E5%9B%9B%E7%A7%8D%E6%94%BE%E5%BC%83%E7%9A%84%E6%83%85%E5%BD%A2"><span class="toc-text">9.2 四种放弃的情形</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#9-3-type-%E7%9A%84%E5%85%AD%E7%A7%8D%E5%B8%B8%E8%A7%81%E8%AE%BF%E9%97%AE%E7%B1%BB%E5%9E%8B"><span class="toc-text">9.3 type 的六种常见访问类型</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#9-4-force-index%EF%BC%9A%E7%94%A8%E7%B4%A2%E5%BC%95%E6%8F%90%E7%A4%BA%E5%AF%B9%E6%AF%94%E4%B8%8D%E5%90%8C%E6%89%A7%E8%A1%8C%E8%AE%A1%E5%88%92"><span class="toc-text">9.4 force index：用索引提示对比不同执行计划</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%8D%81%E3%80%81%E6%B7%B1%E5%88%86%E9%A1%B5%E4%B8%8E%E5%8D%95%E8%A1%A8%E5%AE%B9%E9%87%8F"><span class="toc-text">十、深分页与单表容量</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#10-1-limit-%E4%B8%8D%E6%98%AF%E8%B7%B3%E8%BF%87%E5%8E%BB%EF%BC%8C%E6%98%AF%E4%B8%A2%E6%8E%89"><span class="toc-text">10.1 limit 不是跳过去，是丢掉</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#10-2-%E6%B8%B8%E6%A0%87%E5%88%86%E9%A1%B5"><span class="toc-text">10.2 游标分页</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#10-3-%E5%BB%B6%E8%BF%9F%E5%85%B3%E8%81%94"><span class="toc-text">10.3 延迟关联</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#10-4-%E5%8D%95%E8%A1%A8%E8%83%BD%E6%94%BE%E5%A4%9A%E5%B0%91%E8%A1%8C"><span class="toc-text">10.4 单表能放多少行</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#10-5-count-%E6%98%AF%E6%80%8E%E4%B9%88%E6%95%B0%E7%9A%84"><span class="toc-text">10.5 count 是怎么数的</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%8D%81%E4%B8%80%E3%80%81%E6%80%BB%E7%BB%93"><span class="toc-text">十一、总结</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/2026/12/11/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/" title="MySQL 索引全解：B+ 树、回表与失效诊断"><img src="/img/title-picture/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD.png" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="MySQL 索引全解：B+ 树、回表与失效诊断"/></a><div class="content"><a class="title" href="/2026/12/11/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/" title="MySQL 索引全解：B+ 树、回表与失效诊断">MySQL 索引全解：B+ 树、回表与失效诊断</a><time datetime="2026-12-10T19:20:00.000Z" title="发表于 2026-12-11 03:20:00">2026-12-11</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/12/09/MySQL%20%E5%9F%BA%E7%A1%80%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%B8%80%E6%9D%A1%20SQL%20%E7%9A%84%E6%89%A7%E8%A1%8C%E6%B5%81%E7%A8%8B%E4%B8%8E%20InnoDB%20%E5%AD%98%E5%82%A8%E7%BB%93%E6%9E%84/" title="MySQL 基础全解：一条 SQL 的执行流程与 InnoDB 存储结构"><img src="/img/title-picture/MySQL%20%E5%9F%BA%E7%A1%80%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%B8%80%E6%9D%A1%20SQL%20%E7%9A%84%E6%89%A7%E8%A1%8C%E6%B5%81%E7%A8%8B%E4%B8%8E%20InnoDB%20%E5%AD%98%E5%82%A8%E7%BB%93%E6%9E%84.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="MySQL 基础全解：一条 SQL 的执行流程与 InnoDB 存储结构"/></a><div class="content"><a class="title" href="/2026/12/09/MySQL%20%E5%9F%BA%E7%A1%80%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%B8%80%E6%9D%A1%20SQL%20%E7%9A%84%E6%89%A7%E8%A1%8C%E6%B5%81%E7%A8%8B%E4%B8%8E%20InnoDB%20%E5%AD%98%E5%82%A8%E7%BB%93%E6%9E%84/" title="MySQL 基础全解：一条 SQL 的执行流程与 InnoDB 存储结构">MySQL 基础全解：一条 SQL 的执行流程与 InnoDB 存储结构</a><time datetime="2026-12-09T12:30:00.000Z" title="发表于 2026-12-09 20:30:00">2026-12-09</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/12/07/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/" title="JVM 垃圾回收全解：从 Eden 分配到可达性分析，再到 CMS、G1、ZGC 的收集器演进"><img src="/img/title-picture/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="JVM 垃圾回收全解：从 Eden 分配到可达性分析，再到 CMS、G1、ZGC 的收集器演进"/></a><div class="content"><a class="title" href="/2026/12/07/JVM%20%E5%9E%83%E5%9C%BE%E5%9B%9E%E6%94%B6%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Eden%20%E5%88%86%E9%85%8D%E5%88%B0%E5%8F%AF%E8%BE%BE%E6%80%A7%E5%88%86%E6%9E%90%EF%BC%8C%E5%86%8D%E5%88%B0%20CMS%E3%80%81G1%E3%80%81ZGC%20%E7%9A%84%E6%94%B6%E9%9B%86%E5%99%A8%E6%BC%94%E8%BF%9B/" title="JVM 垃圾回收全解：从 Eden 分配到可达性分析，再到 CMS、G1、ZGC 的收集器演进">JVM 垃圾回收全解：从 Eden 分配到可达性分析，再到 CMS、G1、ZGC 的收集器演进</a><time datetime="2026-12-07T02:00:00.000Z" title="发表于 2026-12-07 10:00:00">2026-12-07</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/12/05/JVM%20%E7%B1%BB%E5%8A%A0%E8%BD%BD%E5%85%A8%E8%A7%A3%EF%BC%9AClass%20%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E3%80%81%E5%8A%A0%E8%BD%BD%E9%93%BE%E6%8E%A5%E5%88%9D%E5%A7%8B%E5%8C%96%E4%B8%8E%E5%8F%8C%E4%BA%B2%E5%A7%94%E6%B4%BE/" title="JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派"><img src="/img/title-picture/JVM%20%E7%B1%BB%E5%8A%A0%E8%BD%BD%E5%85%A8%E8%A7%A3%EF%BC%9AClass%20%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E3%80%81%E5%8A%A0%E8%BD%BD%E9%93%BE%E6%8E%A5%E5%88%9D%E5%A7%8B%E5%8C%96%E4%B8%8E%E5%8F%8C%E4%BA%B2%E5%A7%94%E6%B4%BE.png" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派"/></a><div class="content"><a class="title" href="/2026/12/05/JVM%20%E7%B1%BB%E5%8A%A0%E8%BD%BD%E5%85%A8%E8%A7%A3%EF%BC%9AClass%20%E6%96%87%E4%BB%B6%E7%BB%93%E6%9E%84%E3%80%81%E5%8A%A0%E8%BD%BD%E9%93%BE%E6%8E%A5%E5%88%9D%E5%A7%8B%E5%8C%96%E4%B8%8E%E5%8F%8C%E4%BA%B2%E5%A7%94%E6%B4%BE/" title="JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派">JVM 类加载全解：Class 文件结构、加载链接初始化与双亲委派</a><time datetime="2026-12-05T02:00:00.000Z" title="发表于 2026-12-05 10:00:00">2026-12-05</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/12/03/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/" title="JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错"><img src="/img/title-picture/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错"/></a><div class="content"><a class="title" href="/2026/12/03/JVM%20%E5%86%85%E5%AD%98%E5%8C%BA%E5%9F%9F%E5%85%A8%E8%A7%A3%EF%BC%9A%E5%A0%86%E3%80%81%E6%A0%88%E3%80%81%E6%96%B9%E6%B3%95%E5%8C%BA%E3%80%81%E7%9B%B4%E6%8E%A5%E5%86%85%E5%AD%98%E7%9A%84%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86%E4%B8%8E%E5%B8%B8%E8%A7%81%E6%8A%A5%E9%94%99/" title="JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错">JVM 内存区域全解：堆、栈、方法区、直接内存的职责划分与常见报错</a><time datetime="2026-12-03T02:00:00.000Z" title="发表于 2026-12-03 10:00:00">2026-12-03</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2025 - 2026 By 青山木</span><span class="framework-info"><span>框架 </span><a target="_blank" rel="noopener" href="https://hexo.io">Hexo 7.3.0</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly 5.5.4</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.5.4"></script><script src="/js/main.js?v=5.5.4"></script><div class="js-pjax"></div><script>
+(function() {
+  /* 仅在首页标题上方插入头像 */
+  if (window.location.pathname !== '/' && !window.location.pathname.endsWith('/index.html')) return;
+  var siteTitle = document.getElementById('site-title');
+  if (siteTitle) {
+    var avatar = document.createElement('img');
+    avatar.src = '/img/头像.jpg';
+    avatar.alt = 'avatar';
+    avatar.className = 'avatar-img';
+    siteTitle.parentNode.insertBefore(avatar, siteTitle);
+  }
+})();
+</script>
+<script>
+(function() {
+  // 目录同步参数：150ms 观察器防抖 + 主题 resize 监听 200ms 节流，
+  // 260ms 后再重算高亮；68px = 导航栏 60px + 8px 间距。
+  var TOC_RESIZE_DEBOUNCE = 150;
+  var TOC_SYNC_DELAY = 260;
+  var TOC_NAV_GAP = 8;
+  var MERMAID_WAIT_TIMEOUT = 3000;
+  var IMAGE_WAIT_TIMEOUT = 1200;
+  var TOC_FOLLOW_TIMEOUT = 5000;
+  // 点击目录后的目标标题；图片继续加载导致布局变化时用它重新对齐。
+  var tocPendingTarget = null;
+
+  function initMermaid() {
+    if (window.mermaid) return Promise.resolve();
+    return new Promise(function(resolve, reject) {
+      var script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js';
+      script.onload = function() {
+        mermaid.initialize({
+          startOnLoad: false,
+          // 图表主题固定，避免站点深浅色切换时重新解析整篇文章的所有 Mermaid 图。
+          theme: 'dark',
+          securityLevel: 'loose'
+        });
+        resolve();
+      };
+      script.onerror = reject;
+      document.head.appendChild(script);
+    });
+  }
+
+  // Mermaid 会异步改变文章高度；目录跳转必须等所有图表完成布局后再读取标题位置。
+  window.mermaidReady = Promise.resolve();
+  var renderSequence = 0;
+
+  function waitForStableLayout() {
+    return new Promise(function(resolve) {
+      requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+          // 让 SVG 内的 foreignObject 完成一次实际布局，再刷新 Butterfly 的标题位置缓存。
+          setTimeout(resolve, 50);
+        });
+      });
+    });
+  }
+
+  // Mermaid CDN 或 render 卡住时不能无限等待，超时后按当前实时坐标跳转。
+  function waitForMermaid() {
+    var ready = window.mermaidReady || Promise.resolve();
+    return Promise.race([
+      ready,
+      new Promise(function(resolve) {
+        setTimeout(resolve, MERMAID_WAIT_TIMEOUT);
+      })
+    ]).catch(function() {});
+  }
+
+  // 等待目标标题上方尚未加载完成的图片，避免点击后图片撑开导致落点漂移。
+  function waitForImagesAbove(heading, timeout) {
+    var headingTop = heading.getBoundingClientRect().top + window.scrollY;
+    var pending = Array.prototype.filter.call(
+      document.querySelectorAll('#article-container img'),
+      function(img) {
+        return !(img.complete && img.naturalHeight > 0) &&
+          (img.getBoundingClientRect().top + window.scrollY) < headingTop;
+      }
+    );
+    if (pending.length === 0) return Promise.resolve();
+
+    return new Promise(function(resolve) {
+      var finished = false;
+      var remaining = pending.length;
+      var timer = setTimeout(done, timeout);
+
+      function done() {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        resolve();
+      }
+
+      pending.forEach(function(img) {
+        function onDone() {
+          img.removeEventListener('load', onDone);
+          img.removeEventListener('error', onDone);
+          if (--remaining === 0) done();
+        }
+        img.addEventListener('load', onDone);
+        img.addEventListener('error', onDone);
+      });
+    });
+  }
+
+  function showMermaidSource(pre) {
+    pre.hidden = false;
+    pre.style.display = 'block';
+    pre.style.color = '#d32f2f';
+    pre.style.whiteSpace = 'pre-wrap';
+    pre.style.fontSize = '13px';
+  }
+
+  // Butterfly 只在 resize 时重新缓存标题坐标。图片、字体、图表等异步内容
+  // 加载后会改变正文高度，缓存不刷新就会导致右侧目录高亮与正文标题错位。
+  var tocSyncTimer = 0;
+  function refreshTocPositions() {
+    // 触发主题重新缓存标题坐标（其 resize 监听带 200ms 节流）。
+    window.dispatchEvent(new Event('resize'));
+    // 不补发合成 scroll：主题的 scroll 监听会把“静止时的合成事件”误判为
+    // 向上滚动，导致固定导航栏突然滑出。这里直接按实时坐标更新高亮。
+    clearTimeout(tocSyncTimer);
+    tocSyncTimer = setTimeout(function() {
+      syncTocActive();
+      followPendingTocTarget();
+    }, TOC_SYNC_DELAY);
+  }
+
+  // 滚动到标题位置，统一预留固定导航栏高度。
+  function alignToHeading(heading) {
+    var top = heading.getBoundingClientRect().top + window.scrollY;
+    var nav = document.getElementById('nav');
+    var navHeight = nav ? nav.offsetHeight : 0;
+    var targetTop = Math.max(top - navHeight - TOC_NAV_GAP, 0);
+    if ('scrollBehavior' in document.documentElement.style) {
+      window.scrollTo({ top: targetTop, behavior: 'smooth' });
+    } else {
+      window.scrollTo(0, targetTop);
+    }
+  }
+
+  // 点击目录后图片继续加载会让目标标题移位；在短时间内布局变化后重新对齐。
+  function followPendingTocTarget() {
+    if (!tocPendingTarget) return;
+    if (Date.now() > tocPendingTarget.expires) {
+      tocPendingTarget = null;
+      return;
+    }
+    var heading = document.getElementById(tocPendingTarget.id);
+    if (!heading) {
+      tocPendingTarget = null;
+      return;
+    }
+    alignToHeading(heading);
+  }
+
+  // 按主题 findHeadPosition 的规则更新右侧高亮，但不触发 header 的滚动方向判断。
+  function syncTocActive() {
+    var tocContent = document.querySelector('#card-toc .toc-content');
+    var article = document.getElementById('article-container');
+    if (!tocContent || !article) return;
+
+    var links = tocContent.querySelectorAll('.toc-link');
+    var headings = article.querySelectorAll('h1,h2,h3,h4,h5,h6');
+    if (links.length === 0 || headings.length === 0) return;
+
+    var current = -1;
+    var scrollTop = window.scrollY || document.documentElement.scrollTop;
+    if (scrollTop !== 0) {
+      for (var i = 0; i < headings.length; i++) {
+        var top = headings[i].getBoundingClientRect().top + scrollTop;
+        if (scrollTop > top - 80) {
+          current = i;
+        } else {
+          break;
+        }
+      }
+    }
+
+    tocContent.querySelectorAll('.active').forEach(function(el) {
+      el.classList.remove('active');
+    });
+    if (current < 0 || !links[current]) return;
+
+    var active = links[current];
+    active.classList.add('active');
+    if (!tocContent.classList.contains('is-expand')) {
+      var parent = active.parentNode;
+      while (parent && !parent.matches('.toc')) {
+        if (parent.matches('li')) parent.classList.add('active');
+        parent = parent.parentNode;
+      }
+    }
+  }
+
+  // 监听正文高度变化（图片加载、字体替换、Mermaid 插入等），刷新目录坐标。
+  var articleContainer = document.getElementById('article-container');
+  if (articleContainer && document.getElementById('card-toc')) {
+    if (window.ResizeObserver) {
+      var lastArticleHeight = articleContainer.offsetHeight;
+      var resizeDebounceTimer = 0;
+      new ResizeObserver(function() {
+        clearTimeout(resizeDebounceTimer);
+        resizeDebounceTimer = setTimeout(function() {
+          var height = articleContainer.offsetHeight;
+          // 高度没有实质变化时不重复刷新，避免 resize 与观察器互相触发。
+          if (Math.abs(height - lastArticleHeight) < 2) return;
+          lastArticleHeight = height;
+          refreshTocPositions();
+        }, TOC_RESIZE_DEBOUNCE);
+      }).observe(articleContainer);
+    } else {
+      // 旧浏览器没有 ResizeObserver，至少等页面资源全部加载后刷新一次。
+      window.addEventListener('load', refreshTocPositions);
+    }
+  }
+
+  function renderMermaidDiagrams() {
+    var wraps = document.querySelectorAll('#article-container .mermaid-wrap');
+    if (wraps.length === 0) {
+      window.mermaidReady = Promise.resolve();
+      return window.mermaidReady;
+    }
+
+    var renderTask = initMermaid().then(function() {
+      return Promise.all(Array.prototype.map.call(wraps, function(wrap, index) {
+        var pre = wrap.querySelector('pre.mermaid-src');
+        if (!pre || pre.dataset.rendered === 'true') return Promise.resolve();
+
+        var code = pre.textContent;
+        var id = 'mermaid-' + index + '-' + (++renderSequence);
+        return Promise.resolve().then(function() {
+          return mermaid.render(id, code);
+        }).then(function(result) {
+          pre.dataset.rendered = 'true';
+          pre.style.display = 'none';
+          var div = document.createElement('div');
+          div.innerHTML = result.svg;
+          wrap.insertBefore(div.firstChild, pre.nextSibling);
+        }).catch(function(err) {
+          console.error('[Mermaid] Block #' + index + ' render failed:', err);
+          showMermaidSource(pre);
+        });
+      }));
+    }).then(function() {
+      return waitForStableLayout();
+    }).then(function() {
+      refreshTocPositions();
+    }).catch(function(err) {
+      console.error('[Mermaid] Failed to load mermaid.js:', err);
+      wraps.forEach(function(wrap) {
+        var pre = wrap.querySelector('pre.mermaid-src');
+        if (pre) showMermaidSource(pre);
+      });
+    });
+
+    window.mermaidReady = renderTask;
+    return renderTask;
+  }
+
+  // 页面加载完成后渲染
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', renderMermaidDiagrams);
+  } else {
+    renderMermaidDiagrams();
+  }
+
+  // 拦截目录点击：若图表仍在渲染，等待布局稳定后按实时坐标滚动。
+  // 使用捕获阶段，避免 Butterfly 先按渲染前的坐标启动平滑滚动。
+  var tocNavigationSequence = 0;
+
+  // 用户主动操作时取消等待中的目录跳转，避免稍后抢走滚动位置。
+  ['wheel', 'touchstart', 'mousedown', 'keydown'].forEach(function(type) {
+    window.addEventListener(type, function() {
+      tocNavigationSequence++;
+      tocPendingTarget = null;
+    }, { passive: true, capture: true });
+  });
+
+  // 目录跳转的平滑滚动结束后补一次高亮同步：主题的 scroll 监听带 100ms 节流，
+  // 最后一次滚动事件可能来不及执行，高亮会停在上一节。
+  var navScrollTimer = 0;
+  window.addEventListener('scroll', function() {
+    if (!tocPendingTarget) return;
+    if (Date.now() > tocPendingTarget.expires) {
+      tocPendingTarget = null;
+      return;
+    }
+    clearTimeout(navScrollTimer);
+    navScrollTimer = setTimeout(syncTocActive, 120);
+  }, { passive: true });
+
+  document.addEventListener('click', function(e) {
+    var link = e.target.closest('#card-toc .toc-link');
+    if (!link) return;
+
+    var href = link.getAttribute('href') || '';
+    var hashIndex = href.indexOf('#');
+    if (hashIndex < 0) return;
+
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    var navigationSequence = ++tocNavigationSequence;
+    var rawHeadingId = href.slice(hashIndex + 1);
+    var headingId;
+    try {
+      headingId = decodeURI(rawHeadingId);
+    } catch (err) {
+      // 标题 ID 含无法解码的字符时按原样查找，避免点击直接失效。
+      headingId = rawHeadingId;
+    }
+
+    // 移动端目录是弹层：主题的关闭逻辑在被 stopImmediatePropagation 挡住后
+    // 不会执行，这里补回，否则跳转后弹层仍盖住正文。
+    if (window.innerWidth < 900) {
+      var cardToc = document.getElementById('card-toc');
+      if (cardToc) cardToc.classList.remove('open');
+    }
+
+    waitForMermaid().then(function() {
+      return waitForStableLayout();
+    }).then(function() {
+      var heading = document.getElementById(headingId);
+      if (!heading) return null;
+      return waitForImagesAbove(heading, IMAGE_WAIT_TIMEOUT).then(function() {
+        return heading;
+      });
+    }).then(function(heading) {
+      if (!heading || navigationSequence !== tocNavigationSequence) return;
+
+      // 记录目标并在短时间窗口内跟随布局变化，避免图片加载后标题移位。
+      tocPendingTarget = {
+        id: headingId,
+        expires: Date.now() + TOC_FOLLOW_TIMEOUT
+      };
+      alignToHeading(heading);
+    });
+  }, true);
+
+})();
+</script>
+<script id="canvas_nest" defer="defer" color="107,159,255" opacity="0.6" zIndex="-1" count="99" mobile="false" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-nest.min.js"></script></div></body></html>
