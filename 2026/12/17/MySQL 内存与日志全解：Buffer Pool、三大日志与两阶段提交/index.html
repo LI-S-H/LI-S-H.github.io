@@ -1,0 +1,1213 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="dark"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>MySQL 内存与日志全解：Buffer Pool、三大日志与两阶段提交 | 青山木</title><meta name="author" content="青山木"><meta name="copyright" content="青山木"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#0d1117"><meta name="description" content="从一条 UPDATE 提交后宕机数据会不会丢出发，串起 Buffer Pool、redo log、undo log、binlog、两阶段提交与组提交：为什么修改先落在内存页、脏页如何被 WAL 与循环 redo 日志保护、崩溃后如何前滚与回滚、两份日志为何需要两阶段提交，最后用一条 UPDATE 串起整条持久化链路。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="MySQL 内存与日志全解：Buffer Pool、三大日志与两阶段提交">
+<meta property="og:url" content="https://li-s-h.github.io/2026/12/17/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/index.html">
+<meta property="og:site_name" content="青山木">
+<meta property="og:description" content="从一条 UPDATE 提交后宕机数据会不会丢出发，串起 Buffer Pool、redo log、undo log、binlog、两阶段提交与组提交：为什么修改先落在内存页、脏页如何被 WAL 与循环 redo 日志保护、崩溃后如何前滚与回滚、两份日志为何需要两阶段提交，最后用一条 UPDATE 串起整条持久化链路。">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://li-s-h.github.io/img/title-picture/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4.jpg">
+<meta property="article:published_time" content="2026-12-16T18:08:30.000Z">
+<meta property="article:modified_time" content="2026-12-16T18:22:09.390Z">
+<meta property="article:author" content="青山木">
+<meta property="article:tag" content="binlog">
+<meta property="article:tag" content="MySQL">
+<meta property="article:tag" content="InnoDB">
+<meta property="article:tag" content="Buffer Pool">
+<meta property="article:tag" content="redo log">
+<meta property="article:tag" content="undo log">
+<meta property="article:tag" content="两阶段提交">
+<meta property="article:tag" content="组提交">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://li-s-h.github.io/img/title-picture/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4.jpg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "MySQL 内存与日志全解：Buffer Pool、三大日志与两阶段提交",
+  "url": "https://li-s-h.github.io/2026/12/17/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/",
+  "image": "https://li-s-h.github.io/img/title-picture/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4.jpg",
+  "datePublished": "2026-12-16T18:08:30.000Z",
+  "dateModified": "2026-12-16T18:22:09.390Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "青山木",
+      "url": "https://LI-S-H.github.io"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/%E5%A4%B4%E5%83%8F.jpg"><link rel="canonical" href="https://li-s-h.github.io/2026/12/17/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="stylesheet" href="/css/index.css?v=5.5.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.1.0/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0d1117')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', 'ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          theme === 'dark' ? activateDarkMode() : theme === 'light' ? activateLightMode() : null
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: undefined,
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":false,"highlightFullpage":false,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.13.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: false,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'MySQL 内存与日志全解：Buffer Pool、三大日志与两阶段提交',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><style>
+  #site-title { font-size: 1.76em !important; }
+  #subtitle { font-size: 0.88em !important; }
+
+  /* 卡片悬停放大 + 辉光 */
+  #recent-posts .recent-post-item {
+    transition: transform .3s ease, box-shadow .3s ease, border-color .3s ease;
+  }
+  #recent-posts .recent-post-item:hover {
+    transform: scale(1.025) !important;
+    border-color: rgba(107,159,255,0.5) !important;
+    box-shadow: 0 0 0 1px rgba(107,159,255,0.15),
+                0 0 45px rgba(107,159,255,0.12),
+                0 8px 30px rgba(0,0,0,0.4) !important;
+  }
+
+  /* 首页标题上方头像 */
+  #site-info .avatar-img {
+    display: block;
+    width: 144px;
+    height: 144px;
+    border-radius: 50%;
+    margin: 0 auto 20px;
+    border: 3px solid rgba(107,159,255,0.6);
+    box-shadow: 0 0 30px rgba(107,159,255,0.35),
+                0 0 60px rgba(107,159,255,0.15),
+                0 4px 20px rgba(0,0,0,0.25);
+    object-fit: cover;
+    transition: box-shadow .4s ease, border-color .4s ease;
+  }
+  #site-info .avatar-img:hover {
+    border-color: rgba(107,159,255,0.9);
+    box-shadow: 0 0 40px rgba(107,159,255,0.5),
+                0 0 80px rgba(107,159,255,0.25),
+                0 4px 20px rgba(0,0,0,0.25);
+  }
+
+  /* Mermaid 图表容器样式 */
+  .mermaid-wrap {
+    position: relative;
+    /* 图表固定使用深色画布，主题切换无需销毁并重绘所有 SVG。 */
+    background: #1e1e1e !important;
+    padding: 12px !important;
+    border-radius: 8px !important;
+    border: 1px solid #444 !important;
+    text-align: center;
+    margin: 0 0 20px 0;
+    overflow-x: auto;
+  }
+  .mermaid-wrap > svg {
+    max-width: 100%;
+    height: auto;
+    display: block;
+    margin: 0 auto;
+  }
+  /* 深色图表画布在两种站点主题下保持一致，避免切换时重排。 */
+  [data-theme="dark"] .mermaid-wrap {
+    background: #1e1e1e !important;
+    border-color: #444 !important;
+  }
+  /* 原生锚点跳转（标题 headerlink、带 #id 的 URL）与目录点击保持同一落点。 */
+  #article-container h1,
+  #article-container h2,
+  #article-container h3,
+  #article-container h4,
+  #article-container h5,
+  #article-container h6 {
+    scroll-margin-top: 68px;
+  }
+
+  /* 侧栏分类树无条件全部展开。
+     主题把嵌套的 ul.card-category-list.child 折叠为 max-height:0 + visibility:hidden，
+     只有点击 caret 命中 `a.expand + .child` 才展开；而 helper 仅给顶级分类生成 caret，
+     所以后端开发 > Java > JVM/JUC 的三级、以及 Redis 等二级子分类在侧栏永远不可见。
+     分类已改为层级树（15 个节点），这里直接展开全部层级，子分类缩进沿用主题的 padding-left:16px。 */
+  #aside-content .card-widget.card-categories ul.card-category-list.child {
+    max-height: none;
+    opacity: 1;
+    visibility: visible;
+    overflow: visible;
+  }
+</style>
+<meta name="generator" content="Hexo 7.3.0"></head><body><div class="bg-animation" id="web_bg" style="background-image: url(/img/%E8%83%8C%E6%99%AF%E5%9B%BE2.webp);"></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/title-picture/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">青山木</span></a><a class="nav-page-title" href="/"><span class="site-name">MySQL 内存与日志全解：Buffer Pool、三大日志与两阶段提交</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"></div></nav><div id="post-info"><h1 class="post-title">MySQL 内存与日志全解：Buffer Pool、三大日志与两阶段提交</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-12-16T18:08:30.000Z" title="发表于 2026-12-17 02:08:30">2026-12-17</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-12-16T18:22:09.390Z" title="更新于 2026-12-17 02:22:09">2026-12-17</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E5%90%8E%E7%AB%AF%E5%BC%80%E5%8F%91/">后端开发</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E5%90%8E%E7%AB%AF%E5%BC%80%E5%8F%91/MySQL/">MySQL</a></span></div><div class="meta-secondline"></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><blockquote>
+<p><strong>【系列说明】</strong> 本文是《MySQL 底层原理》系列的日志篇，系列共五篇：</p>
+<ul>
+<li>《MySQL 基础全解：一条 SQL 的执行流程与 InnoDB 存储结构》——语句走过的路径，以及路径终点的页与行。</li>
+<li>《MySQL 索引全解：B+ 树、回表与失效诊断》——数据落成页之后，怎么在几次 IO 内被找到。</li>
+<li>《MySQL 事务全解：隔离级别、MVCC 与版本链》——多个事务同时读写时，怎么保证读不错、写不丢。</li>
+<li>《MySQL 锁全解：锁类型、加锁规则与死锁处置》——两个事务改到同一片数据时，谁在等谁。</li>
+<li><strong>本文</strong>：一条更新怎样穿过 Buffer Pool（InnoDB 的缓冲池）、redo log、undo log、binlog 和两阶段提交，崩溃后靠什么恢复到正确状态。</li>
+</ul>
+<p><strong>【承接上文】</strong> 锁篇解决了多个事务如何互斥地修改同一行。锁处理的是并发写之间的冲突；本文接着看修改真正落地时的另一面：数据先改在 Buffer Pool 的内存页里，日志怎样保证宕机、回滚和主从复制之后结果仍然正确。</p>
+</blockquote>
+<p>看一条普通的更新语句：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">update</span> account <span class="keyword">set</span> balance <span class="operator">=</span> <span class="number">200</span> <span class="keyword">where</span> id <span class="operator">=</span> <span class="number">1</span>;</span><br></pre></td></tr></table></figure>
+
+<p>语句执行成功、事务提交之后，<code>id = 1</code> 的余额在内存中变成 200，客户端也收到了“提交成功”。但此时打开磁盘上的 <code>.ibd</code> 文件，这条记录所在的页里可能还是旧值 100。</p>
+<p>把时间往前推一点：假设收到“提交成功”之后，数据库突然断电；重启后再次查询 <code>id = 1</code>，余额还会是 200 吗？按直觉，事务已经提交，结果当然应该保留。可 InnoDB 修改数据时，先在内存中的 Buffer Pool 里改页，数据页不会在提交时立刻刷回磁盘。如果磁盘上的页还是 100，而内存里的 200 在断电后消失，这次已提交的修改就丢了。</p>
+<p>这就是本文要回答的持久性问题：<strong>事务已经提交，如何保证宕机后修改仍然存在？</strong> 每次提交都同步刷数据页，代价太高；只改内存页，又无法抵御宕机。InnoDB 用 redo log 解决这个矛盾；这条更新的背后，还会牵出 undo log、binlog、两阶段提交和组提交。</p>
+<p><strong>阅读路线</strong>：第一章讲 Buffer Pool 与脏页，第二章讲 redo log 如何保护已提交的修改，第三章讲 undo log 的回滚与清理，第四章讲 binlog 的格式、写入、刷盘与复制，第五章讲两阶段提交和崩溃恢复，第六章讲组提交的性能优化，第七章用一条 UPDATE 把前面几块串起来，第八章收口。事务篇已经讲过的 MVCC 可见性规则、锁篇已经讲过的加锁规则、索引篇已经讲过的定位过程，本文只回指，不再展开。</p>
+<hr>
+<h2 id="一、Buffer-Pool：数据页缓存与脏页"><a href="#一、Buffer-Pool：数据页缓存与脏页" class="headerlink" title="一、Buffer Pool：数据页缓存与脏页"></a>一、Buffer Pool：数据页缓存与脏页</h2><p>InnoDB 修改一行数据时，操作对象是磁盘上的一页，而这一页会先被放进内存。</p>
+<p>Buffer Pool 是 InnoDB 管理的一块内存区域，用来缓存磁盘上的数据页、索引页和 undo 页；读命中时直接从内存返回，修改时先改内存页，被修改的页成为脏页，之后再按策略刷新到磁盘。</p>
+<p><img src="/img/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/mysql-log-buffer-pool-structure.png" alt="Buffer Pool 在 InnoDB 读写路径中的位置：SQL 请求经 Server 层进入 InnoDB，数据页读写先经过 Buffer Pool，未命中时从磁盘加载整页，修改后的脏页再由后台刷回磁盘"></p>
+<h3 id="1-1-Buffer-Pool-的作用：把数据页读写收敛到内存"><a href="#1-1-Buffer-Pool-的作用：把数据页读写收敛到内存" class="headerlink" title="1.1 Buffer Pool 的作用：把数据页读写收敛到内存"></a>1.1 Buffer Pool 的作用：把数据页读写收敛到内存</h3><p>InnoDB 中的数据行、索引树等结构最终都存放在磁盘上。InnoDB 默认以 16KB 为一页，读写都以页为单位；执行一条 <code>update</code> 时，InnoDB 要先找到对应的数据页，过程中还可能访问索引树中的节点，然后才能修改目标记录。</p>
+<p>如果每次 <code>update</code> 都直接操作磁盘，代价集中在两处。</p>
+<p>第一处是磁盘随机 I&#x2F;O 的成本。机械硬盘需要通过机械寻址找到数据位置，寻址本身就要消耗时间；固态硬盘没有机械寻址，访问延迟仍然远高于内存。只修改一行中的少量字节，却要为一次磁盘定位付出成本，整体效率很低。</p>
+<p>第二处是写盘过程本身。操作系统写文件通常先写进 Page Cache（操作系统的页缓存），再由操作系统异步写入磁盘。一次更新如果同步等待整个写盘路径完成，提交延迟会被拉长；同一页被多次修改时，每次都写回磁盘也会产生重复写入。</p>
+<p>举个直观的例子：还是开头那条 <code>update</code>，如果同一行记录在很短时间里连续被改成 110、120、130，每次都直接写盘，就要把这一页完整写回磁盘三次，每次都要走一遍寻址和写盘等待。改成先走 Buffer Pool，这三次修改都在同一个内存页上完成，页随后按策略刷盘一次，写回的也是最终值 130。</p>
+<p>Buffer Pool 的思路就是把磁盘上的数据页加载到内存中：后续查询先在内存中找页，修改也先在内存页上完成，最后再把修改后的页统一刷新回磁盘。对一条更新来说，InnoDB 先把目标页加载进 Buffer Pool，在内存中修改，之后由后台决定何时把它写回磁盘。</p>
+<p>这样减少了磁盘 I&#x2F;O，也让内存中的页可以被多个操作复用。代价是内存与磁盘之间出现了暂时不一致的窗口：数据已经改了，磁盘上的页还是旧的。这个窗口如何保证不丢数据，是第二章 redo log 要解决的问题。</p>
+<h3 id="1-2-Buffer-Pool-缓存的内容：数据页、索引页与-undo-页"><a href="#1-2-Buffer-Pool-缓存的内容：数据页、索引页与-undo-页" class="headerlink" title="1.2 Buffer Pool 缓存的内容：数据页、索引页与 undo 页"></a>1.2 Buffer Pool 缓存的内容：数据页、索引页与 undo 页</h3><p>Buffer Pool 缓存的都是磁盘上的页，主要有三类。</p>
+<p>数据页保存表中的记录。InnoDB 的主键索引是一棵 B+ 树，聚簇索引的叶子节点保存完整数据行，这些叶子节点所在的页就是数据页；查询一张表的数据时，读到的正是这一类页。</p>
+<p>索引页保存 B+ 树的索引结构。聚簇索引的非叶子节点、二级索引的叶子节点和非叶子节点，都属于索引页。二级索引本身也是一棵完整的 B+ 树，它的各个节点同样可以被加载进 Buffer Pool。</p>
+<p>Undo 页保存 undo log。事务篇里的版本链需要 undo 保存记录的历史版本，undo 本身也存放在磁盘的 undo 表空间页中；这些 undo 页同样会被缓存进 Buffer Pool，并被修改、被刷新。</p>
+<p>Undo 页也走 Buffer Pool，意味着 undo 的修改先在内存中发生，之后再持久化到磁盘。这一点在第三章会继续用到：redo log 不只保护数据页，也保护 undo 页的修改。</p>
+<p>除了数据页、索引页和 undo 页，Buffer Pool 还缓存数据字典、锁信息等管理页，本文不展开。数据页和索引页对应 <code>.ibd</code> 表空间中的数据文件页，undo 页对应 undo 表空间中的页。</p>
+<h3 id="1-3-读取流程：缓存命中与未命中"><a href="#1-3-读取流程：缓存命中与未命中" class="headerlink" title="1.3 读取流程：缓存命中与未命中"></a>1.3 读取流程：缓存命中与未命中</h3><p>读取一条数据时，InnoDB 先检查目标数据页是否已经在 Buffer Pool 中。</p>
+<p>如果页已经在 Buffer Pool 中，称为缓存命中。InnoDB 直接从内存页里读取记录并返回，不需要访问磁盘。</p>
+<p>如果页不在 Buffer Pool 中，称为缓存未命中。InnoDB 先从磁盘把整个数据页加载到 Buffer Pool，再从内存页中读取目标记录。</p>
+<p>Buffer Pool 以页为单位缓存，不会只缓存某一条记录。读取某页中的一条记录时，整个页都会被加载进来；之后访问同一页中的其他记录，就可以直接命中内存。这也是 InnoDB 以页作为缓存单位的原因：一次磁盘 I&#x2F;O 可以把同页的多条记录一起带进内存，供后续访问复用。</p>
+<p>基础篇讲过的查询缓存位于 MySQL Server 层，缓存的是 SQL 语句及其结果集，MySQL 8.0 已经移除该功能；Buffer Pool 位于 InnoDB 引擎层，缓存的是磁盘上真实存在的数据页、索引页和 undo 页。两者缓存的对象不同，不能混为一谈。</p>
+<h3 id="1-4-修改流程：页变脏与延迟刷盘"><a href="#1-4-修改流程：页变脏与延迟刷盘" class="headerlink" title="1.4 修改流程：页变脏与延迟刷盘"></a>1.4 修改流程：页变脏与延迟刷盘</h3><p>执行一条 <code>update</code> 时，InnoDB 先检查目标数据页是否在 Buffer Pool 中。页不在，就从磁盘把对应的数据页加载进来。</p>
+<p>页加载进 Buffer Pool 后，修改直接在内存页中完成。修改完成后，内存里的页已经变成新值，磁盘上的页仍是旧值，这个在内存中被修改、但还没有刷新到磁盘的数据页，称为脏页（Dirty Page）。</p>
+<p>后续把这个页刷新到磁盘，内存与磁盘中的数据重新保持一致；页变成干净页（Clean Page），但它仍然可以留在 Buffer Pool 中，继续服务后续的读请求。</p>
+<p>但事务提交和页刷盘并不是同一个时刻发生的。<strong>事务提交成功，不代表对应的数据页已经刷新到磁盘</strong>——即使 <code>update</code> 已经执行成功、事务已经提交，磁盘上的数据页仍然可能保存修改之前的值。</p>
+<p>例如 <code>id = 1</code> 的余额从 100 改成 200，事务提交成功后，Buffer Pool 中的页已经是 200，<code>.ibd</code> 文件里的页可能仍然是 100。此时宕机，内存中的 200 会丢失。如何让已经提交的修改在宕机后还能找回，就是 redo log 的职责。</p>
+<p><img src="/img/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/mysql-log-buffer-pool-read-write.png" alt="Buffer Pool 的读写：命中直接读内存，修改先改内存页，页变脏，提交成功时可能尚未刷盘"></p>
+<h3 id="1-5-三种链表：Free-List、LRU-List-与-Flush-List"><a href="#1-5-三种链表：Free-List、LRU-List-与-Flush-List" class="headerlink" title="1.5 三种链表：Free List、LRU List 与 Flush List"></a>1.5 三种链表：Free List、LRU List 与 Flush List</h3><p>Buffer Pool 的内存空间有限，数据库持续运行时会有越来越多的页被加载进来。InnoDB 用三个链表管理这些页。</p>
+<p>Free List 管理 Buffer Pool 中尚未使用的空闲页。需要从磁盘加载一个新页时，先从 Free List 取得一个空闲页，再把读到的页内容填充进去，这个页就完成了加载。</p>
+<p>LRU List 管理已经进入 Buffer Pool 的页，负责记录访问情况、决定哪些页先被淘汰。当 Buffer Pool 空间不足时，InnoDB 会从 LRU List 中选择不常访问的页淘汰，为新的数据页腾出位置。LRU（Least Recently Used，最近最少使用）算法的基本做法是把新访问或新加载的页放到链表头部，把最近较少访问的页放到链表尾部，淘汰时从尾部开始。</p>
+<p>Flush List 管理已经被修改、尚未刷新到磁盘的脏页。只要一个页在 Buffer Pool 中被修改且还没有刷盘，它就会挂在 Flush List 中，后续由 InnoDB 按策略刷新。页刷新到磁盘后，就从 Flush List 中移除，重新成为干净页。</p>
+<p>同一个数据页可以同时出现在 LRU List 和 Flush List 中。两条链表管理的维度不同：LRU List 关注页的访问热度和淘汰顺序，Flush List 关注页是否被修改以及何时刷盘。一个页被修改后会成为脏页并进入 Flush List，同时它仍然需要在 LRU List 中参与访问管理。</p>
+<table>
+<thead>
+<tr>
+<th>链表</th>
+<th>管理对象</th>
+<th>主要作用</th>
+<th>页的进出</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Free List</td>
+<td>尚未使用的空闲页</td>
+<td>为新页加载提供空闲槽位</td>
+<td>取走后进入 LRU List；被淘汰的干净页回到这里</td>
+</tr>
+<tr>
+<td>LRU List</td>
+<td>已加载进 Buffer Pool 的页</td>
+<td>记录访问顺序，决定淘汰顺序</td>
+<td>新页进入；被淘汰的页离开</td>
+</tr>
+<tr>
+<td>Flush List</td>
+<td>已被修改、尚未刷盘的脏页</td>
+<td>跟踪待刷盘的页</td>
+<td>页变成脏页时加入；刷盘完成后移除</td>
+</tr>
+</tbody></table>
+<p>把页的流转串起来看：</p>
+<ol>
+<li>需要加载新页时，从 Free List 取出一个空闲页，把磁盘上的页读进来；</li>
+<li>加载完成后，页进入 LRU List，参与访问和淘汰管理；</li>
+<li>页被修改后成为脏页，加入 Flush List；</li>
+<li>脏页被刷新到磁盘后变成干净页，从 Flush List 中移除，但仍留在 LRU List 中；</li>
+<li>页长期未被访问、需要释放空间时，从 LRU List 中淘汰；干净页淘汰后回到 Free List，脏页淘汰前要先完成刷盘。</li>
+</ol>
+<p>这就解释了三种链表为什么能共存：Free List 管空闲槽位，LRU List 管已加载页的访问顺序，Flush List 管脏页。</p>
+<p><img src="/img/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/mysql-log-buffer-pool-lists.png" alt="三种链表的分工：Free List 管理空闲页，LRU List 管理访问与淘汰，Flush List 管理待刷盘的脏页"></p>
+<h3 id="1-6-LRU-优化：中点插入与-Young-Old-分区"><a href="#1-6-LRU-优化：中点插入与-Young-Old-分区" class="headerlink" title="1.6 LRU 优化：中点插入与 Young&#x2F;Old 分区"></a>1.6 LRU 优化：中点插入与 Young&#x2F;Old 分区</h3><p>普通 LRU 把新加载的页放到链表头部，从尾部淘汰。这个策略在 Buffer Pool 中会遇到两个问题。</p>
+<p>第一个问题是预读失效。InnoDB 为了提高读取效率，会提前把一批可能被访问的数据页读进 Buffer Pool，这个动作叫预读。预读的页会被放到链表的较前位置；如果后续并没有访问这些页，它们仍然停留在靠近头部的位置，短时间内不容易被淘汰，占用了本该留给热点页的空间。</p>
+<p>第二个问题是缓存污染。例如执行一条 <code>select *</code> 查询一张很大的表，InnoDB 需要加载大量数据页和索引页。这些页可能只在这一次查询中被访问，之后不会再使用。如果按照普通 LRU 把它们全部放到链表头部，原本频繁访问的热点页会被挤到链表尾部，在空间不足时反而先被淘汰。</p>
+<p>InnoDB 对 LRU List 做了两段划分，把链表分为 Young 区和 Old 区。Young 区存放访问活跃的热点页；Old 区存放相对不活跃的页，页淘汰优先从 Old 区尾部开始。</p>
+<p>默认情况下，Old 区占 Buffer Pool 的 3&#x2F;8 左右（<code>innodb_old_blocks_pct</code> 默认值为 37），Young 区约占 5&#x2F;8。</p>
+<p>新的数据页加载进来时，不会直接进入 Young 区头部，而是先插到 Old 区头部，也就是整个 LRU List 的中点位置。此后，只有当它在第一次访问经过一段时间之后再次被访问，才有机会被移到 Young 区头部；在这段时间内即使被重复访问，也仍然留在 Old 区。</p>
+<p>这段时间的长短由 <code>innodb_old_blocks_time</code> 控制，默认值是 1000 毫秒。这样，全表扫描时同一页在极短时间内被连续访问多次，也不会因此进入 Young 区。</p>
+<p>通过中点插入和时间窗口，InnoDB 让预读页和一次性扫描页先停留在 Old 区。只有真正被后续访问的页，才有机会进入 Young 区，原本的热点页因此不容易被一次大查询淘汰。</p>
+<p><img src="/img/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/mysql-log-lru-midpoint.png" alt="LRU 中点插入：新页先进入 Old 区，超过 innodb_old_blocks_time 后再次访问才移向 Young 区"></p>
+<h3 id="1-7-脏页刷新：后台刷盘、空间压力与-checkpoint"><a href="#1-7-脏页刷新：后台刷盘、空间压力与-checkpoint" class="headerlink" title="1.7 脏页刷新：后台刷盘、空间压力与 checkpoint"></a>1.7 脏页刷新：后台刷盘、空间压力与 checkpoint</h3><p>脏页最终都要写回磁盘，否则内存中的修改无法持久化。InnoDB 会在以下几类情况下刷新脏页。</p>
+<ul>
+<li><strong>后台线程持续刷新</strong>：InnoDB 有后台线程负责把 Buffer Pool 中的脏页写入磁盘，不需要等用户主动发起。后台线程会周期性检查并刷新脏页，让内存中的修改逐步落盘。</li>
+<li><strong>Buffer Pool 空间不足</strong>：需要加载新页，但 Free List 和可淘汰的干净页不够时，InnoDB 需要释放 LRU List 尾部的页。如果准备淘汰的页是脏页，要先把它刷新到磁盘，之后才能释放对应的页。</li>
+<li><strong>脏页比例过高</strong>：Buffer Pool 中积累了大量脏页时，InnoDB 会根据脏页比例加快刷新，避免脏页持续堆积、增加后续淘汰的成本。</li>
+<li><strong>redo log 空间压力</strong>：checkpoint 标记恢复起点，也划定 redo log 空间可以回收的边界；当 redo log 快写满时，InnoDB 需要加快脏页刷新，推动 checkpoint 向前移动，为 redo log 腾出可复用空间。checkpoint 如何推进、日志空间如何复用，第二章展开。</li>
+</ul>
+<p>这些刷新动作都与 redo log 的顺序和空间回收有关：脏页什么时候可以写回数据文件、日志与数据页之间是什么顺序，下一章从 redo log 讲起。</p>
+<hr>
+<h2 id="二、redo-log：日志持久化与崩溃前滚"><a href="#二、redo-log：日志持久化与崩溃前滚" class="headerlink" title="二、redo log：日志持久化与崩溃前滚"></a>二、redo log：日志持久化与崩溃前滚</h2><p>Buffer Pool 解决了读写性能问题，但留下了一个窗口：修改已经发生在内存中，数据页还没有刷盘。事务一旦提交，这个窗口内的修改不能在宕机后丢失。redo log 就是为了填补这个窗口。</p>
+<p>redo log 是 InnoDB 引擎层的日志，记录对数据页做了什么修改。脏页刷盘之前，对应的 redo 记录必须先完成持久化；崩溃后，InnoDB 从 checkpoint 开始重放 redo，把已提交事务的修改恢复出来，再由 undo 回滚未完成事务。</p>
+<h3 id="2-1-脏页延迟刷盘留下的崩溃窗口"><a href="#2-1-脏页延迟刷盘留下的崩溃窗口" class="headerlink" title="2.1 脏页延迟刷盘留下的崩溃窗口"></a>2.1 脏页延迟刷盘留下的崩溃窗口</h3><p>事务执行 <code>update</code> 时，数据页已经在 Buffer Pool 中被修改，事务提交后向客户端返回成功。但数据页的刷盘时机由 InnoDB 决定，提交返回时脏页可能还在内存中。如果此时数据库宕机、断电或者进程异常退出，内存中的脏页丢失，磁盘上的数据页还是旧值，刚刚已经提交的修改就丢了。</p>
+<p>这不符合事务 ACID 中的持久性。已经提交的事务，在数据库重启后应该仍然存在。</p>
+<p>一个直接的想法是：每次事务提交时，把对应的数据页同步写回磁盘。这个思路听起来稳妥，但写盘代价太高，具体有三项缺点：</p>
+<ol>
+<li><strong>写回整页</strong>：每次只修改页里的一小部分内容，也要把整页写回磁盘；</li>
+<li><strong>随机写代价高</strong>：多个事务修改不同的页时，写盘位置分散，频繁寻址会消耗大量 I&#x2F;O 时间；</li>
+<li><strong>同一页可能被重复写</strong>：同一个页在一个事务里被改多次，每次提交都写盘就要重复写多次。</li>
+</ol>
+<p>把这些写盘动作放进每一次提交的同步路径，提交延迟会被拉长，Buffer Pool 减少磁盘 I&#x2F;O 的效果也会被抵消。</p>
+<p>redo log 的思路是：不急着写数据页，先把“对页做了什么修改”记录成一条很短的日志，按顺序追加到日志文件里，并在提交时按策略保证日志落盘。事务提交后，即使数据页还没刷盘，也可以根据 redo log 重新做出这些修改。</p>
+<p>用余额的例子说明：<code>id = 1</code> 的记录所在页还在 Buffer Pool 中，磁盘页仍是 100；事务把页里的余额改成 200 并提交，redo 记录中保存了这次页修改。宕机重启后，InnoDB 发现 redo 中记录了这次修改，把页重做到 200。已提交的修改可以依靠 redo 找回，不需要依赖数据页在提交时已经刷盘。能用日志做到这一点，是因为一条 redo 记录只保存页内改动的重做信息，记录很短，又能按顺序追加写入；写这份日志比每次提交都同步写回整页更省 I&#x2F;O 和时间。</p>
+<h3 id="2-2-redo-log-的记录内容：页级重做记录"><a href="#2-2-redo-log-的记录内容：页级重做记录" class="headerlink" title="2.2 redo log 的记录内容：页级重做记录"></a>2.2 redo log 的记录内容：页级重做记录</h3><p>redo log 是 InnoDB 引擎层的日志，不是 MySQL Server 层的日志，也不属于某个普通表的数据文件。</p>
+<p>redo log 记录的是<strong>对数据库页所做的修改</strong>。它不保存 <code>update account set balance = 200 where id = 1</code> 这类 SQL 文本，记录的内容是“哪个表空间的哪个页、页内哪部分数据发生了什么变化”这样的页级修改信息。</p>
+<p>拿开头的更新举例：<code>id = 1</code> 的记录位于页 P 中，余额从 100 改成 200。redo log 不会复制整条 SQL，也不会保存整个页，它记录的是一条重做这次页修改所需的信息，示意如下（省略了实际二进制格式里的类型、长度等编码）：</p>
+<ul>
+<li>定位：account 表所在的表空间、页号 P；</li>
+<li>页内操作：修改页 P 中 <code>id = 1</code> 这条记录，把 <code>balance</code> 从 100 改成 200；</li>
+<li>重做辅助信息：定位该字段、写入新值所需的页内位置和长度信息。</li>
+</ul>
+<p>恢复时，InnoDB 根据表空间和页号找到页 P，再按这条记录把页内的余额重做出来。可以把它理解为“怎么把这一页重做出来”的记录：数据页保存修改后的最终状态，redo log 保存的是重做这次页修改所需的信息，不写整页快照，写入时追加到日志末尾。</p>
+<p>redo log 属于物理逻辑日志（physiological log）：记录中包含页号、页内位置等物理定位信息，也包含对页内操作逻辑的描述。它不保存完整 SQL 语句或行事件，也不是简单的“哪个字段改成了什么值”的行级记录。</p>
+<p>除了数据修改，redo log 中还包含事务状态相关的记录，用来标记事务在提交过程中的不同状态。两阶段提交和崩溃恢复会用到这些状态，第五章展开。</p>
+<p>另外，redo log 不只保护用户数据页。undo 页、系统页等其他页的修改也会产生 redo，这一点在第三章会补全。</p>
+<h3 id="2-3-redo-log-降低写盘成本的原因"><a href="#2-3-redo-log-降低写盘成本的原因" class="headerlink" title="2.3 redo log 降低写盘成本的原因"></a>2.3 redo log 降低写盘成本的原因</h3><p>与每次提交同步刷写数据页相比，redo log 降低写盘成本主要靠三点：</p>
+<ol>
+<li><strong>顺序追加代替随机写</strong>。数据页分散在磁盘各处，修改哪一页就要写到哪一页；redo log 则把所有事务的日志按顺序追加到文件末尾。顺序写不需要在多个位置之间来回寻址，同样的写入量占用的 I&#x2F;O 资源更少，写盘效率更高。</li>
+<li><strong>多次修改合并为一次页写回</strong>。例如某条记录的值依次被更新为 5、10、20，只要这些修改都还在 Buffer Pool 中，数据页最后刷盘时只需要写入最终值 20。重复修改合并的是数据页的刷盘，redo 记录本身仍按每次修改产生；每条记录只包含页内改动，不写整页快照。</li>
+<li><strong>把提交时的持久化集中到日志</strong>。数据页可以延迟刷盘，事务提交时只需要保证 redo 按策略持久化，从而避开提交路径上的随机页写入。</li>
+</ol>
+<p>代价是额外写入一份日志，并承担日志空间管理和崩溃恢复的成本。</p>
+<h3 id="2-4-redo-log-buffer：日志写入的三层路径"><a href="#2-4-redo-log-buffer：日志写入的三层路径" class="headerlink" title="2.4 redo log buffer：日志写入的三层路径"></a>2.4 redo log buffer：日志写入的三层路径</h3><p>redo log 的写入并不是直接从内存写到磁盘文件。它先经过 InnoDB 的 redo log buffer。</p>
+<p>redo log buffer 是 InnoDB 内存中的日志缓冲区。事务执行修改时，redo 记录先写到 redo log buffer 中；随后由写入流程把日志从 redo log buffer 写到操作系统管理的 Page Cache，最后再通过 <code>fsync</code> 把日志同步到持久化存储。</p>
+<p>这条路径可以分成三层：</p>
+<ul>
+<li>redo log buffer：InnoDB 自己的内存缓冲区，事务产生的日志先落在这里；</li>
+<li>Page Cache：操作系统的页缓存，<code>write</code> 把数据从 redo log buffer 交给内核；</li>
+<li>物理磁盘：<code>fsync</code> 要求把 Page Cache 中对应数据刷到存储设备。</li>
+</ul>
+<p><img src="/img/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/mysql-log-redo-buffer-flush.png" alt="redo log 的三层写入路径：redo log buffer、Page Cache 与 redo log 文件，write 和 fsync 的边界不同"></p>
+<p><code>write</code> 和 <code>fsync</code> 不是一回事。<code>write</code> 只是把数据交给操作系统，写入 Page Cache 后就可以返回；如果此时操作系统崩溃或断电，Page Cache 中还没有刷盘的数据可能丢失。<code>fsync</code> 要求把数据持久化到磁盘，<code>fsync</code> 成功之后，正常情况下才能认为这份数据已经落盘。</p>
+<p>redo log 的刷盘也不是只在事务提交时发生。工作过程中，redo log buffer 会按多个条件写出或同步：</p>
+<ul>
+<li>事务提交时，根据 <code>innodb_flush_log_at_trx_commit</code> 决定是否写盘和同步；</li>
+<li>后台线程大约每秒执行一次日志刷盘（受 <code>innodb_flush_log_at_timeout</code> 等参数影响）；</li>
+<li>redo log buffer 的使用量达到阈值（例如接近或超过一半）时，会触发把缓冲区内容写出；</li>
+<li>某个脏页准备提前刷盘时，也要先把该页对应的 redo log 刷到磁盘；这条规则在 2.6 的 WAL 展开，这里先知道它是日志写出的一个触发条件。</li>
+</ul>
+<p>因此，即使事务还没有提交，redo log 也可能已经部分写到了磁盘。事务提交时的参数控制的是“提交时是否保证同步”。</p>
+<h3 id="2-5-redo-log-刷盘策略：innodb-flush-log-at-trx-commit"><a href="#2-5-redo-log-刷盘策略：innodb-flush-log-at-trx-commit" class="headerlink" title="2.5 redo log 刷盘策略：innodb_flush_log_at_trx_commit"></a>2.5 redo log 刷盘策略：innodb_flush_log_at_trx_commit</h3><p><code>innodb_flush_log_at_trx_commit</code> 控制事务提交时 redo 的写入与同步行为，MySQL 8.0 中默认值为 <code>1</code>，有三种取值。</p>
+<table>
+<thead>
+<tr>
+<th>取值</th>
+<th>提交时的行为</th>
+<th>后台行为</th>
+<th>MySQL 进程崩溃</th>
+<th>操作系统或断电</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>0</code></td>
+<td>提交时不触发日志写出，也不执行 fsync</td>
+<td>后台线程约每秒执行 write 和 fsync</td>
+<td>可能丢失最近约 1 秒已提交事务</td>
+<td>可能丢失最近约 1 秒已提交事务</td>
+</tr>
+<tr>
+<td><code>1</code></td>
+<td>提交时把 redo 写到 Page Cache，并调用 fsync</td>
+<td>后台仍按周期处理</td>
+<td>已 fsync 的已提交事务不丢失</td>
+<td>在存储设备正常完成落盘的假设下，不丢失已提交事务</td>
+</tr>
+<tr>
+<td><code>2</code></td>
+<td>提交时把 redo 写到 Page Cache，不调用 fsync</td>
+<td>后台线程约每秒 fsync</td>
+<td>只要操作系统和机器未崩溃，已写入 Page Cache 的数据仍在，通常不丢失</td>
+<td>可能丢失最近约 1 秒已提交事务</td>
+</tr>
+</tbody></table>
+<p><code>0</code> 的代价最高：事务提交完成时，redo 可能还只在 redo log buffer 中，MySQL 进程自身崩溃就会丢失最近一段时间的已提交事务。这里的“约 1 秒”来自后台刷盘周期，具体时间受配置和调度影响，不应理解为严格的固定值。</p>
+<p><code>1</code> 是常用的持久性配置。提交路径上要等待一次 fsync，提交时延受磁盘同步能力影响；成功返回的事务在存储正常工作的前提下已经落盘。</p>
+<p><code>2</code> 把提交路径上的 fsync 推迟到后台。MySQL 进程崩溃但操作系统仍在运行时，Page Cache 中的数据仍在，通常不会丢失；机器断电或操作系统崩溃时，尚未 fsync 的 Page Cache 数据可能丢失。</p>
+<p>无论取哪个值，后台线程都会周期性刷盘，<code>0</code> 和 <code>2</code> 的事务提交都不需要等待 redo 同步到磁盘。<code>1</code> 与 binlog 的 <code>sync_binlog = 1</code> 配合起来，就是常说的双 1 配置，第四章会继续展开。</p>
+<h3 id="2-6-WAL：Write-Ahead-Logging"><a href="#2-6-WAL：Write-Ahead-Logging" class="headerlink" title="2.6 WAL：Write-Ahead Logging"></a>2.6 WAL：Write-Ahead Logging</h3><p>WAL（Write-Ahead Logging，预写日志）是一条顺序规则：<strong>在把数据页写回磁盘之前，对应的 redo log 必须先写到磁盘</strong>。</p>
+<p>需要区分两个动作。事务提交时，redo log 是否立即写入、是否同步到磁盘，已经由 2.5 的 <code>innodb_flush_log_at_trx_commit</code> 决定；无论取哪一种配置，都不改变下面这条规则。</p>
+<p>脏页刷盘时，只要某个脏页要写回数据文件，覆盖这个页修改的 redo log 就必须先完成落盘。否则会出现数据页已经写进磁盘、redo 还没有写的状态，宕机后既无法靠页恢复，也无法靠日志重做。</p>
+<p>WAL 解决的是“数据页可以晚刷盘，但日志不能晚于数据页”的顺序问题。事务提交后，数据页可以暂时留在 Buffer Pool 中，脏页的修改由已经持久化的 redo 保护。</p>
+<p>WAL 本身不负责判断事务最终是提交还是回滚。崩溃恢复时，redo 记录里可能包含未提交事务的修改；InnoDB 先把 redo 中记录的页修改重做出来，再通过 undo log 回滚那些没有完成的事务。WAL 保证的是日志先于数据页落盘，事务状态的最终判定要结合 undo 和两阶段提交。</p>
+<p><img src="/img/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/mysql-log-wal-commit-timeline.png" alt="WAL 与提交：redo 先按策略落盘，事务提交后数据页可以延迟刷盘"></p>
+<h3 id="2-7-redo-log-的循环写入：write-pos、checkpoint-与-LSN"><a href="#2-7-redo-log-的循环写入：write-pos、checkpoint-与-LSN" class="headerlink" title="2.7 redo log 的循环写入：write pos、checkpoint 与 LSN"></a>2.7 redo log 的循环写入：write pos、checkpoint 与 LSN</h3><p>前面一直在说“顺序追加”，但磁盘空间不可能无限增长。InnoDB 把磁盘上的 redo log 文件当作一段循环使用的日志空间，通过 <code>write pos</code> 和 <code>checkpoint</code> 两个位置管理写入与回收。这里循环的是磁盘上的 redo log 文件，不是内存里的 redo log buffer。</p>
+<p>可以在逻辑上把 redo log 文件看成一个环形：新日志不断往后写，写满一段后绕回开头，覆盖已经不再需要的旧日志。<code>write pos</code> 指向当前写入位置；<code>checkpoint</code> 指向当前可以开始回收的位置，也是崩溃恢复的起点。checkpoint 之前的 redo 所对应的脏页已经落盘，恢复时不需要重放，这部分空间才能被复用；checkpoint 位于 <code>write pos</code> 之后，随脏页刷盘向前推进，两者之间就是当前不能覆盖的日志范围。</p>
+<p>LSN（Log Sequence Number，日志序列号）用来给这条环形日志流标位置。每产生一条 redo 记录、每推进一次写入，都可以用一个更大的 LSN 表示。举个示意的例子：某时刻 checkpoint 的 LSN 是 1000，<code>write pos</code> 到了 1600，那么 1000 到 1600 之间的 redo 还必须保留；新写入会把 <code>write pos</code> 继续推大，等对应的脏页逐步刷盘，checkpoint 再从 1000 向 1600 靠近。checkpoint 之前的部分，随后就可以被新日志循环覆盖。</p>
+<p><img src="/img/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/mysql-log-redo-circular-checkpoint.png" alt="redo log 的循环写入：checkpoint 与 write pos 之间的 redo 仍需保留，其余空间可复用"></p>
+<p>MySQL 8.0.30 及以后，用 <code>innodb_redo_log_capacity</code> 控制 redo log 文件的总容量，默认值为 100MB；InnoDB 默认维护约 32 个 <code>#ib_redo*</code> 文件，每个文件对应一段 LSN 范围，文件放在 <code>#innodb_redo</code> 目录下。多文件共同组成一条连续的日志序列，循环复用的是这条日志序列中 checkpoint 之前的空间。</p>
+<p>MySQL 8.0.30 之前，默认使用 <code>ib_logfile0</code> 和 <code>ib_logfile1</code> 两个文件循环写入，容量由 <code>innodb_log_file_size</code> 和 <code>innodb_log_files_in_group</code> 共同决定。版本不同，文件布局和配置参数不同，但 <code>write pos</code>、checkpoint 与循环复用的原理一致。</p>
+<p>当 <code>write pos</code> 接近 <code>checkpoint</code> 时，可复用的 redo log 空间不足；刷脏页、推进 checkpoint 与写入等待的具体过程在 2.8 展开。</p>
+<h3 id="2-8-checkpoint：脏页刷新与-redo-空间回收"><a href="#2-8-checkpoint：脏页刷新与-redo-空间回收" class="headerlink" title="2.8 checkpoint：脏页刷新与 redo 空间回收"></a>2.8 checkpoint：脏页刷新与 redo 空间回收</h3><p>checkpoint 不只是环形日志上的一个刻度，它把 redo log 和数据页绑在一起：checkpoint 之前的 redo 所对应的修改都已经写进数据文件，恢复时可以从 checkpoint 开始，只重放其后的日志，之前的空间也可以回收。反过来看，checkpoint 想往前走，前提就是它前面的脏页已经刷盘；脏页还留在 Buffer Pool 里，checkpoint 就不能越过它。</p>
+<p>checkpoint 向前推进，通常来自三类情况：</p>
+<ul>
+<li><strong>后台线程周期性刷脏页</strong>：把脏页逐步写回数据文件，checkpoint 随之向前移动；</li>
+<li><strong>Buffer Pool 中脏页比例过高</strong>：需要加快刷盘，避免脏页继续堆积，checkpoint 也会跟着前进；</li>
+<li><strong>redo log 可用空间不足</strong>：此时是被写入压力逼着加速——<code>write pos</code> 快接近 checkpoint，可复用空间不够，InnoDB 加快把脏页刷回数据文件，推动 checkpoint 前进，让旧日志空间进入可复用范围。</li>
+</ul>
+<p>旧 redo log 不会被直接擦除，而是在 checkpoint 前进后被循环覆盖。</p>
+<p>如果脏页刷新的速度慢于 redo log 产生的速度，<code>write pos</code> 会慢慢逼近 <code>checkpoint</code>。当两者接近时，InnoDB 必须让写入路径等待脏页刷新和 checkpoint 推进，避免覆盖还没有落盘页所依赖的 redo。这种等待会影响新的事务写入，所以 redo log 容量和刷盘能力需要与写入负载匹配。</p>
+<h3 id="2-9-崩溃恢复：redo-前滚与-undo-回滚"><a href="#2-9-崩溃恢复：redo-前滚与-undo-回滚" class="headerlink" title="2.9 崩溃恢复：redo 前滚与 undo 回滚"></a>2.9 崩溃恢复：redo 前滚与 undo 回滚</h3><p>宕机重启后，InnoDB 需要把数据库恢复到崩溃前的一致状态。恢复流程可以概括为：</p>
+<ol>
+<li>从最新的 checkpoint 对应的 LSN 开始扫描 redo log；</li>
+<li>把扫描到的 redo 记录应用到相应的数据页，重做崩溃前已经记录的修改；</li>
+<li>对明确未提交的事务，使用 undo log 回滚它的修改；</li>
+<li>对已经提交的事务，保留重做后的结果；两阶段提交中尚未最终决定的事务，留给第五章结合 binlog 判断。</li>
+</ol>
+<p>redo 重放阶段可能会重放未提交事务的修改，因为日志记录本身不知道这个事务最终会不会提交。重放完成后，InnoDB 再根据事务状态区分哪些修改要保留、哪些要撤销：已提交事务的修改保留，未完成事务由 undo 回滚。</p>
+<p>undo 页的修改同样会产生 redo，因此 redo 前滚恢复的不只是用户数据页，也包括回滚需要的 undo 页；具体关系在 3.5 展开。</p>
+<p>redo log 负责把已经发生的页修改前滚出来，undo log 负责把未完成事务的修改撤销。两者配合，才能让数据库在崩溃后既保留已提交的修改，又不留下未提交的中间状态。未完成事务要撤销修改，需要修改前的旧值；这些旧值和历史版本记在哪里、什么时候清理？下一章看 undo log。</p>
+<p><img src="/img/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/mysql-log-crash-recovery.png" alt="崩溃恢复：从 checkpoint 扫描 redo 前滚，已提交事务保留，未提交事务由 undo 回滚，中间状态按 binlog 判断"></p>
+<hr>
+<h2 id="三、undo-log：事务回滚与历史版本"><a href="#三、undo-log：事务回滚与历史版本" class="headerlink" title="三、undo log：事务回滚与历史版本"></a>三、undo log：事务回滚与历史版本</h2><p>redo log 解决的是“提交的修改不能丢”。但崩溃恢复时，redo 中可能还有尚未提交的事务，这些修改需要撤销。事务执行失败或主动回滚时，也需要把已经改掉的数据恢复原样。undo log 承担这部分工作。</p>
+<p>undo log 保存事务修改前的旧值或撤销修改所需的信息，既用于事务回滚和崩溃后撤销未完成事务，也被 MVCC 用来维护记录的历史版本。undo 页本身也会被 Buffer Pool 缓存和修改，因此 undo 的持久性同样依赖 redo log。</p>
+<h3 id="3-1-undo-log-的作用：撤销修改与保证原子性"><a href="#3-1-undo-log-的作用：撤销修改与保证原子性" class="headerlink" title="3.1 undo log 的作用：撤销修改与保证原子性"></a>3.1 undo log 的作用：撤销修改与保证原子性</h3><p>事务的原子性要求一个事务内的操作要么全部完成，要么全部不生效。如果事务执行到一半失败，或者用户执行了 <code>ROLLBACK</code>，已经改过的记录必须能够恢复。</p>
+<p>undo log 是 InnoDB 记录事务修改的工具。事务修改一条记录前，会把撤销这次修改需要的信息记进 undo log：修改前记录里是什么值、哪条记录被改动等。需要回滚时，InnoDB 按照 undo log 做反向操作，把记录恢复到修改前的状态。</p>
+<p>undo log 与 redo log 的职责需要分开：undo 负责撤销已经发生的旧修改，redo 负责重做已经记录的页修改。一个事务提交前产生的 undo 用于回滚和版本链，事务提交后也不会立刻全部删除，这部分清理机制在 3.4 讲。</p>
+<h3 id="3-2-undo-log-的记录与-ROLLBACK-过程"><a href="#3-2-undo-log-的记录与-ROLLBACK-过程" class="headerlink" title="3.2 undo log 的记录与 ROLLBACK 过程"></a>3.2 undo log 的记录与 ROLLBACK 过程</h3><p>以一条 <code>update</code> 为例。记录原来的余额是 100，事务把它改成 200。修改前，当前版本会被记录到 undo 中，行记录的 <code>roll_pointer</code> 指向这条 undo 记录，记录里保存旧值 100 以及旧版本对应的信息。回滚时，InnoDB 沿着 undo 记录把余额改回 100。</p>
+<p><code>delete</code> 操作也会留下足够的信息，确保回滚时能够恢复被删除的记录；<code>insert</code> 的回滚则要撤销新插入的记录。本章重点看 <code>update</code> 的旧值保存与清理，undo 的内部记录格式不展开。</p>
+<p>执行 <code>ROLLBACK</code> 时，InnoDB 会按照事务的 undo 记录逆向撤销修改，把数据页恢复到事务开始前的状态。回滚本身也会修改数据页，也会产生 redo 记录；回滚之后，数据页同样需要依靠 redo 和刷盘机制持久化。</p>
+<p><img src="/img/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/mysql-log-undo-rollback.png" alt="undo log 与 ROLLBACK：UPDATE 把旧值写入 undo，ROLLBACK 沿 undo 记录恢复余额 100"></p>
+<h3 id="3-3-undo-log-与-MVCC：历史版本链的复用"><a href="#3-3-undo-log-与-MVCC：历史版本链的复用" class="headerlink" title="3.3 undo log 与 MVCC：历史版本链的复用"></a>3.3 undo log 与 MVCC：历史版本链的复用</h3><p>undo log 的另一项用途在事务篇已经详细讲过：MVCC 的快照读需要读取记录的历史版本，这些历史版本就保存在 undo 中。</p>
+<p>数据页上保留当前版本，记录中的 <code>trx_id</code> 标识这个版本由哪个事务产生，<code>roll_pointer</code> 指向对应的 undo 记录；一条条 undo 记录通过回滚指针串起来，就形成版本链。快照读根据自己的 Read View 沿版本链找到可见的版本。</p>
+<p>这里不再重复 Read View 的四个字段、RC 与 RR 的差异以及完整的时间线案例，只保留结论：回滚和 MVCC 使用的是同一套 undo 记录。同一个旧版本，在事务失败时用于恢复旧值，在快照读时用于提供历史数据。</p>
+<h3 id="3-4-undo-log-的清理：purge-与-Read-View"><a href="#3-4-undo-log-的清理：purge-与-Read-View" class="headerlink" title="3.4 undo log 的清理：purge 与 Read View"></a>3.4 undo log 的清理：purge 与 Read View</h3><p>事务提交后，它产生的部分 undo 记录不能立即删除，因为旧的历史版本仍然可能被其他事务需要。</p>
+<p>一个较早开始的事务可能持有一份较早的 Read View。只要这份 Read View 还需要看到某个旧版本，这个版本对应的 undo 记录就不能被清理；即使产生它的事务已经提交，回收也必须等到没有活跃的 Read View 再需要它。undo 的清理由 purge 机制负责：purge 会清理不再需要的 undo 版本、删除标记以及相关记录。</p>
+<p>长事务会放大这个问题。长事务长期持有一个较早的 Read View，或者长期不提交，后续事务产生的旧版本就不能被及时清理，版本链会变得越来越长，undo 也会不断累积，undo 表空间随之增长；后续快照读沿版本链查找版本的成本也会增加。purge 清理 undo 的条件，就是没有活跃 Read View 再需要该版本。</p>
+<p>undo 的清理和 redo 的 checkpoint 是两件事：checkpoint 管的是 redo log 空间何时可以回收，purge 管的是 undo 中的历史版本和删除记录何时可以清理。长事务会拖慢 purge；redo log 的回收取决于脏页是否已经落到数据文件，与 purge 的进度无关。</p>
+<h3 id="3-5-undo-log-与-redo-log-的关系"><a href="#3-5-undo-log-与-redo-log-的关系" class="headerlink" title="3.5 undo log 与 redo log 的关系"></a>3.5 undo log 与 redo log 的关系</h3><p>undo 页和普通数据页一样，也在 Buffer Pool 中被读取、修改和刷盘。修改 undo 页时会产生 redo 记录，因此 undo 信息的持久性也由 redo log 保护。</p>
+<p>崩溃恢复的顺序是先重做 redo，再处理未完成事务。redo 前滚会把数据页和 undo 页都恢复到日志记录的状态，之后 InnoDB 才能使用完整的 undo 信息回滚未提交事务。如果 undo 页的修改没有 redo 保护，undo 本身可能在崩溃后丢失，未完成事务就无法正确撤销。</p>
+<p>所以两者在恢复中的分工是：redo 先把包括 undo 页在内的修改前滚到最新状态，undo 再用保存的旧值把未完成事务撤销干净。</p>
+<p>undo 和 redo 都留在 InnoDB 内部，处理的是本机事务的回滚与持久性。主从复制和按时间点恢复还需要一份能交给从库、能长期保留的变更记录，这份记录从哪里来？下一章看 binlog。</p>
+<hr>
+<h2 id="四、binlog：Server-层的逻辑变更日志"><a href="#四、binlog：Server-层的逻辑变更日志" class="headerlink" title="四、binlog：Server 层的逻辑变更日志"></a>四、binlog：Server 层的逻辑变更日志</h2><p>redo log 和 undo log 都在 InnoDB 内部，解决的是本机事务的持久性和回滚。MySQL 还需要一份能够交给从库、能够按时间回放的变更记录，这就是 binlog。</p>
+<p>binlog 是 MySQL Server 层生成的二进制日志，记录数据库的变更事件，主要用于主从复制和基于时间点的恢复。它与 InnoDB 的 redo log 分属不同层级，记录内容和用途不同，不能互相替代。</p>
+<h3 id="4-1-redo-log-无法承担的两项需求"><a href="#4-1-redo-log-无法承担的两项需求" class="headerlink" title="4.1 redo log 无法承担的两项需求"></a>4.1 redo log 无法承担的两项需求</h3><p>redo log 的第一个限制在于它服务的对象。redo 是 InnoDB 为了崩溃恢复而维护的页级修改日志，记录方式是围绕“哪一页发生了什么改动”展开的，并不按事务打包成完整的 SQL 或行变更事件；多个事务的 redo 记录还会交错追加。从库拿到这样的页级修改日志，无法直接按事务重放成一条条变更，所以 redo 承担不了主从复制的职责。</p>
+<p>第二个限制是 redo log 会循环使用。作为循环日志，旧 redo 会在 checkpoint 推进后被覆盖，容量有限，不能长期保存数据库的全部变更历史。</p>
+<p>数据库需要一份独立于 InnoDB、能够按变更事件记录并交给从库的日志，binlog 就是这一层日志。它的典型用途有两项。</p>
+<p>第一项是主从复制。主库把 binlog 发给从库，从库接收并重放这些变更，使自己的数据与主库保持同步。</p>
+<p>第二项是时间点恢复。例如数据库每天中午进行一次全量备份，下午四点数据库宕机并丢失数据。如果 binlog 没有丢失，可以先恢复中午的备份，再把备份点之后到故障前这段时间的 binlog 重放一遍，把数据库恢复到故障前的状态。</p>
+<h3 id="4-2-binlog-的基本概念：Server-层逻辑日志"><a href="#4-2-binlog-的基本概念：Server-层逻辑日志" class="headerlink" title="4.2 binlog 的基本概念：Server 层逻辑日志"></a>4.2 binlog 的基本概念：Server 层逻辑日志</h3><p>binlog 是 binary log，即二进制日志。它由 MySQL Server 层生成和管理，位于 InnoDB 之上；InnoDB 的 redo log 属于存储引擎层，两者不是同一层的日志。</p>
+<p>binlog 记录数据库的变更事件。常见的变更包括修改表结构的 DDL、插入更新删除数据的 DML，以及部分会改变数据库对象或权限状态的语句；单纯的查询语句通常不会记录进 binlog。</p>
+<p>binlog 属于逻辑日志。它按数据库的变更内容来记录，具体又分为按 SQL 记录、按行记录等不同格式，4.3 会结合例子展开；redo log 记录的是页级的重做记录，两者记录的对象和用途不同。</p>
+<p>binlog 以事务为单位组织变更。一个事务提交时，它的事件会一起写入 binlog 文件；DDL 这类语句会隐式提交，也以事件形式写入。每个事务的事件末尾会带一个事务标识 XID，第五章讲崩溃恢复时会用到它。</p>
+<h3 id="4-3-binlog-的三种格式：STATEMENT、ROW-与-MIXED"><a href="#4-3-binlog-的三种格式：STATEMENT、ROW-与-MIXED" class="headerlink" title="4.3 binlog 的三种格式：STATEMENT、ROW 与 MIXED"></a>4.3 binlog 的三种格式：STATEMENT、ROW 与 MIXED</h3><p>binlog 最终要交给从库执行，因此它需要回答一个问题：从库拿到的应该是一条 SQL，还是一行数据的变化？围绕这个问题，MySQL 提供了 <code>STATEMENT</code>、<code>ROW</code> 和 <code>MIXED</code> 三种格式。</p>
+<p>先从 <code>STATEMENT</code> 说起。它把主库执行的 SQL 原样记下来。例如主库执行 <code>update account set balance = balance + 10 where id = 1</code>，binlog 里记的就是这条语句，从库拿到后再执行一遍。这样记录的好处是日志量小，一条 SQL 就能表示一批行的改动。但它默认了一个前提：从库执行这条 SQL 时的数据状态和环境与主库一致。如果 SQL 里出现了 <code>UUID()</code> 这类每次结果可能不同的函数，或者语句依赖没有排序的 <code>LIMIT</code>、当前环境等，从库重放时就可能算出不同的结果，主从数据随之分叉。</p>
+<p>为了避免这种依赖，<code>ROW</code> 格式换了一种记录方式：不记 SQL，而是记每一行在修改前后的内容。还是上面那条 <code>UPDATE</code>，它会记下 <code>id = 1</code> 这一行原来的 <code>balance</code> 是多少、改完之后的 <code>balance</code> 是多少；从库不重新计算表达式，直接按记录把这一行改成新值。这样主从结果取决于行变更本身，受函数和环境影响更小。<code>ROW</code> 格式在 MySQL 5.1.5 就已引入，MySQL 5.7.7 起成为默认格式，MySQL 8.0 继续默认使用 <code>ROW</code>。默认情况下 <code>binlog_row_image</code> 为 <code>FULL</code>，会保存完整的前后镜像；切到更小的镜像模式时，旧值记录会变少，依赖旧值的恢复能力也会受限。<code>ROW</code> 也不是万能的：它保留的旧值可以配合备份或闪回工具恢复部分 DML，但 DDL 无法靠行镜像回滚。</p>
+<p><code>MIXED</code> 是两者的折中，由 MySQL 判断使用哪种格式：普通的确定性 SQL 按 <code>STATEMENT</code> 记录，以节省日志量；遇到包含 <code>UUID()</code> 等不安全因素的语句，就自动切换成 <code>ROW</code>。默认格式为 <code>ROW</code>，便于排查问题和保持主从一致；具体选择哪种格式，仍要结合复制方式和日志量判断。</p>
+<h3 id="4-4-binlog-的写入：binlog-cache-与文件切换"><a href="#4-4-binlog-的写入：binlog-cache-与文件切换" class="headerlink" title="4.4 binlog 的写入：binlog cache 与文件切换"></a>4.4 binlog 的写入：binlog cache 与文件切换</h3><p>事务执行时产生的 binlog 事件，先写进每个线程自己的 binlog cache，并不会直接拼到全局 binlog 文件里。</p>
+<p>这样安排和从库怎样重放有关。从库是按事务重放 binlog 的，如果两个事务的事件交错写在一起，从库就难以判断哪些事件属于同一个事务，重放结果可能出错。因此每个线程先在自己的 cache 里攒齐本事务的事件，提交时再整块写进 binlog 文件，保证事务内的事件连续。redo log 不需要这样做：它记录的是页级修改，按 LSN 顺序追加就能重放，不必让整个事务的 redo 连续存放。</p>
+<p>事务提交时，线程把 binlog cache 中属于这个事务的事件写到 binlog 文件，写入按事务顺序追加。没提交之前，cache 里的内容只是本事务的草稿，不算已提交的 binlog，从库也读不到。</p>
+<p>既然 binlog 按事务整块写入，单个文件的大小就需要控制。<code>max_binlog_size</code> 决定一个 binlog 文件的大小上限，当前文件接近或超过该值时，MySQL Server 会切换到下一个文件。它管的是文件大小，和 binlog cache 大小是两回事；缓存大小由 <code>binlog_cache_size</code> 和 <code>max_binlog_cache_size</code> 控制。遇到超大事务时，单个文件可能超过 <code>max_binlog_size</code>，因为一个事务的事件要保持完整，不能随意切到不同文件里。</p>
+<p>也正因为 binlog 要等提交时整体写出，长事务在这里还会带来另一类压力：事务长时间不提交，binlog cache 会持续积累，提交时要一次性写出的事务事件也更大；同时，它会长期持有锁和旧的 Read View，让 undo 无法及时清理，大量修改还会增加脏页和 redo 的写入压力。长事务的影响分散在 undo、锁、redo 和 binlog 多个环节，排查时需要一起考虑。</p>
+<h3 id="4-5-binlog-的刷盘：sync-binlog-与双-1-配置"><a href="#4-5-binlog-的刷盘：sync-binlog-与双-1-配置" class="headerlink" title="4.5 binlog 的刷盘：sync_binlog 与双 1 配置"></a>4.5 binlog 的刷盘：sync_binlog 与双 1 配置</h3><p>binlog 从内存写入磁盘也要经过 Page Cache 和 <code>fsync</code>。事务提交时是否同步 binlog，由 <code>sync_binlog</code> 控制。</p>
+<table>
+<thead>
+<tr>
+<th>取值</th>
+<th>写入行为</th>
+<th>持久性表现</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>0</code></td>
+<td>每次提交只把 binlog 写入操作系统 Page Cache，不主动 fsync</td>
+<td>依赖操作系统的回写；机器或操作系统崩溃时可能丢失尚未落盘的日志</td>
+</tr>
+<tr>
+<td><code>1</code></td>
+<td>每次提交把 binlog 写入文件并执行 fsync</td>
+<td>MySQL 8.0 默认值；在存储设备正常完成落盘的前提下，提交返回前 binlog 已同步，持久性最强</td>
+</tr>
+<tr>
+<td><code>N</code>（N 为正整数）</td>
+<td>每次提交写入 Page Cache；累计 N 个 binlog 提交组后执行一次 fsync</td>
+<td>机器或操作系统崩溃时，可能丢失最近尚未同步的提交组</td>
+</tr>
+</tbody></table>
+<p>MySQL 8.0 中 <code>sync_binlog</code> 的默认值是 <code>1</code>。MySQL 5.7.7 起默认值为 <code>1</code>，更早版本默认为 <code>0</code>。</p>
+<p><code>sync_binlog = 0</code> 表示 MySQL 不主动在每次提交时 fsync，交给操作系统决定何时把 Page Cache 中的 binlog 写回磁盘。具体可能丢多少取决于操作系统的脏页回写参数、文件系统、硬件和负载，没有固定的时间上限。</p>
+<p><code>sync_binlog = N</code> 的 <code>N</code> 表示累计 N 个 binlog 提交组。多个事务通过组提交（见第六章）合并到同一个提交组时，这一组事务只算一次同步单位，因此 <code>N</code> 不等同于严格同步 N 个事务。</p>
+<p>如果只是 MySQL 进程崩溃、操作系统仍在运行，已经通过 <code>write</code> 写入 Page Cache 的 binlog 通常仍然保留；如果机器断电或操作系统崩溃，Page Cache 中尚未刷盘的部分就可能丢失。</p>
+<p>要求断电时不丢已提交事务时，把 <code>innodb_flush_log_at_trx_commit</code> 和 <code>sync_binlog</code> 都设为 <code>1</code>，称为双 1 配置。双 1 在事务提交时分别要求 redo log 和 binlog 完成 fsync，持久性更好，代价是每次提交涉及更多磁盘同步。如果业务能接受断电时丢失最近提交，可以选择 <code>innodb_flush_log_at_trx_commit = 2</code>、<code>sync_binlog = 0</code> 的组合，把日志写入 Page Cache，用部分持久性换提交性能；选择前需要明确能接受的数据丢失风险。</p>
+<h3 id="4-6-binlog-的用途：主从复制与时间点恢复"><a href="#4-6-binlog-的用途：主从复制与时间点恢复" class="headerlink" title="4.6 binlog 的用途：主从复制与时间点恢复"></a>4.6 binlog 的用途：主从复制与时间点恢复</h3><p>在主从复制中，主库的 dump 线程读取 binlog 并发送给从库，从库接收后先写入 Relay Log（中继日志），再由重放线程读取 Relay Log，把变更应用到自己的数据中。</p>
+<p>binlog 已经写入主库磁盘，不等于从库已经收到或已经重放。binlog 落盘说明主库拥有了这份变更记录；复制是后续的异步过程，从库可能落后于主库。主库与从库之间的数据差异，除了内容错误，也包括复制延迟这一时间差。</p>
+<p><img src="/img/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/mysql-log-binlog-replication.png" alt="主从复制：主库 dump 线程把 binlog 发给从库，从库写入 Relay Log 后由重放线程应用"></p>
+<p>时间点恢复（Point-in-Time Recovery，PITR）的流程是：先恢复一份全量备份，再从备份对应的日志位置开始重放 binlog，直到目标时间点。回到 4.1 的例子，中午的备份提供数据库的基础数据，下午的 binlog 补齐从中午到故障前的变更。</p>
+<p>binlog 不能脱离备份独立恢复完整数据库。它记录的是“发生了哪些变更”，并不保存某个时刻数据库的完整数据；如果没有一份基础备份，只有变更日志，无法凭空还原过去的数据文件。DDL 等操作也无法被 binlog 反向回滚，所以 PITR 是恢复流程的一部分，不能当成任意的撤销工具。</p>
+<h3 id="4-7-redo-log-与-binlog-的分工"><a href="#4-7-redo-log-与-binlog-的分工" class="headerlink" title="4.7 redo log 与 binlog 的分工"></a>4.7 redo log 与 binlog 的分工</h3><p>把两份日志放在同一张表里比较，便于看清它们各自解决什么问题。</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>redo log</th>
+<th>binlog</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>所属层级</td>
+<td>InnoDB 存储引擎层</td>
+<td>MySQL Server 层</td>
+</tr>
+<tr>
+<td>记录内容</td>
+<td>针对数据页的重做记录，包含页级物理位置和页内操作</td>
+<td>数据库变更事件，按格式记录 SQL 或行级前后变化</td>
+</tr>
+<tr>
+<td>写入方式</td>
+<td>事务执行过程中持续产生，按 LSN 顺序写入循环日志文件</td>
+<td>事务执行时进入线程 binlog cache，提交时写入 binlog 文件</td>
+</tr>
+<tr>
+<td>保留周期</td>
+<td>循环复用，checkpoint 之前的日志可以被覆盖</td>
+<td>按文件保存，按配置保留和清理</td>
+</tr>
+<tr>
+<td>主要用途</td>
+<td>InnoDB 崩溃恢复，支撑事务持久性</td>
+<td>主从复制、基于时间点的数据恢复</td>
+</tr>
+<tr>
+<td>恢复中的角色</td>
+<td>从 checkpoint 开始重放页修改，把数据页恢复到崩溃前状态</td>
+<td>用于找出完整提交的事务，与处于两阶段提交中间状态的事务按 XID 匹配，决定提交或回滚</td>
+</tr>
+</tbody></table>
+<p>从设计目的看，redo log 解决的是“已提交的页修改在崩溃后怎么找回”，binlog 解决的是“数据库变更怎么同步给从库、怎么按时间重放”。redo log 服务于单机 InnoDB 的恢复，binlog 服务于复制和时间点恢复；两者记录的对象、保留方式和消费方不同，不能互相替代。</p>
+<p>单机崩溃恢复依赖 redo log 和 undo log，主从复制和 PITR 依赖 binlog 与全量备份；一次普通事务同时需要两份日志正确记录。两份日志各自正确还不够，怎样让它们在崩溃恢复时对同一个事务给出一致的提交结论？下一章的两阶段提交回答这个问题。</p>
+<hr>
+<h2 id="五、两阶段提交：redo-log-与-binlog-的一致性"><a href="#五、两阶段提交：redo-log-与-binlog-的一致性" class="headerlink" title="五、两阶段提交：redo log 与 binlog 的一致性"></a>五、两阶段提交：redo log 与 binlog 的一致性</h2><p>redo log 和 binlog 分别记录同一次事务，但它们位于不同层、写入不同文件，崩溃可能发生在任意两步之间。如果一份日志认为事务已经提交，另一份日志认为事务没有提交，主库恢复结果与从库重放结果就会不一致。</p>
+<p>两阶段提交在提交事务时先把 InnoDB 的事务置为准备状态，并保证 redo 按策略持久化，再写入并持久化 binlog，最后完成 InnoDB 提交。崩溃恢复时，以完整 binlog 中的 XID 是否包含该事务为依据，决定处于准备状态的事务是提交还是回滚。</p>
+<h3 id="5-1-redo-log-与-binlog-缺少共同的原子提交点"><a href="#5-1-redo-log-与-binlog-缺少共同的原子提交点" class="headerlink" title="5.1 redo log 与 binlog 缺少共同的原子提交点"></a>5.1 redo log 与 binlog 缺少共同的原子提交点</h3><p>要看清两阶段提交在解决什么，先假设没有它，让 redo log 和 binlog 各自独立写入。以字段 A 从 20 改成 21 的事务 T 为例，两份日志位于不同文件，无法作为一个原子操作同时完成，崩溃就可能落在“一份写完、另一份没写完”的缝里。两种写入顺序都会出问题。</p>
+<p>第一种是先写 redo log、再写 binlog。主库在 Buffer Pool 中改完页，redo 已经持久化，事务在 InnoDB 看来已经可以提交；如果此时崩溃，binlog 还没有写入。重启后，主库根据 redo 把 A 恢复成 21，而从库没有收到 binlog，A 仍然是 20，主从数据不一致。</p>
+<p>第二种是先写 binlog、再写 redo 中的 commit 标记。binlog 已经写到主库文件里，之后从库可能根据它重放，把 A 改成 21；而主库在写 commit 标记之前崩溃，恢复时认为事务未完成并回滚，A 还是 20。两边再次不一致。</p>
+<p><img src="/img/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/mysql-log-2pc-order-mismatch.png" alt="两种错误顺序的对比：先写 redo 后写 binlog 时主库恢复为 21、从库仍为 20；先写 binlog 后写 redo commit 时从库重放为 21、主库回滚为 20"></p>
+<p>两种错误指向同一个事实：redo 和 binlog 各写各的，缺少一个共同的原子提交点。要消除这种不一致，不必让两个文件真的在同一瞬间落盘，只要在两者之间选定一个最终的判断依据，也就是一个“锚点”。</p>
+<p>选谁合适？从库只消费 binlog，读不到主库的 redo；主库重启时却能读到自己的 binlog。因此 MySQL 选择 binlog 作为锚点：binlog 里完整包含这个事务，就按提交处理；没有完整记录，就回滚。接下来的问题变成：怎样让 redo 和 binlog 在正常提交和崩溃恢复时都服从这个锚点？两阶段提交就是把这个判断规则落成一套可执行的提交流程。</p>
+<h3 id="5-2-Prepare-与-Commit：两阶段提交的两个阶段"><a href="#5-2-Prepare-与-Commit：两阶段提交的两个阶段" class="headerlink" title="5.2 Prepare 与 Commit：两阶段提交的两个阶段"></a>5.2 Prepare 与 Commit：两阶段提交的两个阶段</h3><p>两阶段提交把一次事务的提交拆成两个阶段。</p>
+<p>Prepare 阶段由 InnoDB 执行，负责把事务置为 prepared、记录事务的 XID，并按持久化要求处理 redo。</p>
+<p>Commit 阶段由 InnoDB 完成最终提交：写入 commit 标记、释放事务资源。两个阶段之间，由 Server 层负责写入并持久化 binlog，binlog 末尾记录与 redo 相同的 XID。具体的执行顺序在 5.3 展开。</p>
+<p>这里讲的是 MySQL Server 与 InnoDB 之间的内部两阶段提交，不是跨多个数据库资源的外部 XA 分布式事务。MySQL 8.0 中 InnoDB 对内部两阶段提交的支持始终启用，不需要额外打开配置开关。</p>
+<h3 id="5-3-两阶段提交的完整执行顺序"><a href="#5-3-两阶段提交的完整执行顺序" class="headerlink" title="5.3 两阶段提交的完整执行顺序"></a>5.3 两阶段提交的完整执行顺序</h3><p>以双 1 配置为例。事务先执行 <code>update</code>，在 Buffer Pool 中修改数据页，生成 undo 记录和 redo 记录，同时把 binlog 事件写入当前线程的 binlog cache；接下来按四个步骤完成提交。</p>
+<ol>
+<li><strong>Prepare</strong>：InnoDB 把事务标记为 prepared，记录 XID，并将 redo 按 <code>innodb_flush_log_at_trx_commit = 1</code> 的要求完成持久化。开启组提交时，这一步的 redo 刷盘会与同组事务合并到组提交的日志刷盘阶段执行（详见第六章）。</li>
+<li><strong>写 binlog</strong>：Server 层把 binlog cache 中的事务事件写入 binlog 文件，事件末尾包含 XID 结束事件；随后按照 <code>sync_binlog = 1</code> 执行 fsync。</li>
+<li><strong>Commit</strong>：InnoDB 收到 binlog 已成功落盘的结果后，在 redo 中写入 commit 标记并释放事务持有的行锁。</li>
+<li><strong>返回</strong>：Server 层向客户端返回提交成功。</li>
+</ol>
+<p>把这四个步骤按时序画出来，就是下图：</p>
+<p><img src="/img/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/mysql-log-2pc-sequence.png" alt="两阶段提交时序：InnoDB Prepare 持久化 redo，Server 写 binlog 并 fsync，InnoDB 完成 Commit 后由 Server 层返回客户端"></p>
+<p>第 3 步中，commit 标记的写入不需要以再次 fsync redo 为前提。此时 binlog 已经完整持久化，即使崩溃发生在 commit 标记刷到磁盘之前，恢复阶段也能通过 binlog 中的 XID 判断这个 prepared 事务应该提交，并补全提交。commit 阶段的核心是记录事务最终状态、释放资源并返回结果。</p>
+<p>prepared 状态表示事务已经完成了准备提交的工作，redo 已按配置完成持久化，最终是否提交还要看 binlog。</p>
+<h3 id="5-4-XID：prepared-事务与-binlog-事务的关联标识"><a href="#5-4-XID：prepared-事务与-binlog-事务的关联标识" class="headerlink" title="5.4 XID：prepared 事务与 binlog 事务的关联标识"></a>5.4 XID：prepared 事务与 binlog 事务的关联标识</h3><p>XID 是内部两阶段提交用于关联 redo 中的 prepared 事务与 binlog 中对应事务的标识。</p>
+<p>InnoDB 在 prepare 阶段把事务的 XID 记录在 redo 中；Server 层在 binlog 事务末尾写入同一个 XID。崩溃恢复时，Server 层扫描 binlog，收集完整事务的 XID 集合，再把这个集合交给 InnoDB。</p>
+<p>InnoDB 对处于 prepared 状态的事务逐个核对：</p>
+<ul>
+<li>XID 出现在完整 binlog 的 XID 集合中，说明该事务的 binlog 已经完整持久化，恢复时提交这个 prepared 事务；</li>
+<li>XID 不在完整 binlog 的 XID 集合中，说明 binlog 还没有完整写入，恢复时回滚这个 prepared 事务。</li>
+</ul>
+<p>这里用的是内部两阶段提交恢复匹配用的 XID，不要和事务篇里 MVCC 判断版本可见性时用的 <code>trx_id</code> 字段混为一谈：后者标识数据行版本属于哪个事务，前者用于两阶段提交的恢复匹配。</p>
+<h3 id="5-5-崩溃恢复：四个时点的判定"><a href="#5-5-崩溃恢复：四个时点的判定" class="headerlink" title="5.5 崩溃恢复：四个时点的判定"></a>5.5 崩溃恢复：四个时点的判定</h3><p>按照两阶段提交的执行顺序，崩溃可能发生在四个位置。下面以双 1 配置和正常工作的磁盘为前提，表内用 5.1 的事务 T（字段 A 从 20 改成 21）说明各时点的结果。</p>
+<table>
+<thead>
+<tr>
+<th>崩溃时点</th>
+<th>redo 状态</th>
+<th>binlog 状态</th>
+<th>恢复动作</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>P0：Prepare 完成前</td>
+<td>可能有事务执行期间产生的 redo，但事务没有形成 prepared 状态</td>
+<td>没有完整的事务</td>
+<td>未完成事务用 undo 回滚</td>
+<td>事务不生效</td>
+</tr>
+<tr>
+<td>P1：Prepare 完成后、binlog 完整持久化前</td>
+<td>prepared 事务的 redo 已按配置持久化</td>
+<td>binlog 缺失或事务不完整</td>
+<td>完整 binlog 中找不到该 XID，回滚 prepared 事务</td>
+<td>事务不生效</td>
+</tr>
+<tr>
+<td>P2：binlog 完整持久化后、Commit 前</td>
+<td>prepared 事务的 redo 存在，commit 标记尚未写入</td>
+<td>已完整持久化，包含该事务的 XID</td>
+<td>XID 匹配成功，恢复时提交 prepared 事务</td>
+<td>事务生效</td>
+</tr>
+<tr>
+<td>P3：Commit 完成后</td>
+<td>commit 标记已写入，数据页可能还没刷盘</td>
+<td>已完整持久化，包含该事务的 XID</td>
+<td>按已提交事务恢复，redo 负责把页修改重放到数据页</td>
+<td>事务生效</td>
+</tr>
+</tbody></table>
+<p>崩溃发生在 prepare 之前时，事务执行期间也可能已经产生 redo，甚至因为后台刷盘写到了磁盘；关键在于事务还没有形成可提交的 prepared 状态，恢复时会把它作为未完成事务回滚。WAL 保证了数据页的修改不会先于对应 redo 落盘，因此不会出现“数据页已经刷盘而 redo 完全没有”的情况。</p>
+<p>P1 与 P2 的分界依据是 binlog 是否完整持久化。调用过 <code>write</code> 而内容不完整，仍然按回滚处理。</p>
+<p>P2 尤其容易误解：binlog 已经完整落盘，并不代表从库已经收到或已经重放这条事务。它说明主库的 binlog 中已经有一份完整记录。恢复时选择提交，是为了让主库的数据与主库已经持久化的 binlog 保持一致；之后复制流程会按 binlog 把该事务发给从库。从库此刻可能还没应用该事务，这属于复制延迟，与两阶段提交本身无关。</p>
+<p>P3 中，commit 已经完成，数据页可能仍是旧的，但 redo 中已经记录了修改。崩溃恢复时通过 redo 重放把数据页补到提交后的状态，再结合 checkpoint 和刷盘机制完成后续处理。</p>
+<p>客户端是否收到 OK 不能替代恢复时的日志判定：崩溃可能发生在提交已经完成、响应尚未到达客户端之间。</p>
+<p><img src="/img/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/mysql-log-2pc-crash-points.png" alt="两阶段提交的四个崩溃点：完整 binlog 中有同一 XID 则提交 prepared 事务，否则回滚"></p>
+<h3 id="5-6-两阶段提交的保证范围与局限"><a href="#5-6-两阶段提交的保证范围与局限" class="headerlink" title="5.6 两阶段提交的保证范围与局限"></a>5.6 两阶段提交的保证范围与局限</h3><p>在 binlog 完整有效且双 1 生效的前提下，两阶段提交保证的是：崩溃恢复后，InnoDB 中提交的事务集合与 binlog 中完整记录的事务集合保持一致。主库恢复出哪些事务，binlog 中就有哪些事务；从库按 binlog 重放时，不会出现主库多一个事务或少一个事务。</p>
+<p>两阶段提交不能替代持久性配置。它解决的是两份日志之间的一致性；当 <code>innodb_flush_log_at_trx_commit = 0/2</code> 或 <code>sync_binlog = 0</code> 时，崩溃后已提交事务在极端情况下仍可能丢失。真正让已提交事务抵御宕机，还需要双 1 配置以及正常工作的操作系统和存储设备。</p>
+<p>两阶段提交也不保证主从实时一致；复制延迟的边界见 4.6。</p>
+<p>此外，这里的两阶段提交是 MySQL 内部对 redo 与 binlog 的协调机制，不解决多个数据库节点之间的分布式事务；外部 XA 和跨库事务不在本文范围内。</p>
+<p>两阶段提交让一次提交必须等待 redo 和 binlog 的同步；并发事务增多时，逐事务 fsync 的开销会随提交数量增加。如何在不破坏这套提交顺序的前提下降低同步成本，是下一章组提交要解决的问题。</p>
+<hr>
+<h2 id="六、组提交：事务提交的日志同步合并"><a href="#六、组提交：事务提交的日志同步合并" class="headerlink" title="六、组提交：事务提交的日志同步合并"></a>六、组提交：事务提交的日志同步合并</h2><p>两阶段提交把单个事务的提交顺序固定了下来：先 Prepare，再写 binlog，最后 Commit。这个顺序保证了 redo log 与 binlog 的一致，但放到高并发场景里，问题也随之出现：双 1 配置下，每个事务提交都要等待 redo log 和 binlog 各自的 fsync，事务一多，磁盘同步就会成为提交路径上的瓶颈。组提交要做的，是在不改变两阶段提交顺序的前提下，让多个事务共享日志同步动作，把这份成本摊薄。</p>
+<h3 id="6-1-逐事务-fsync-的提交开销"><a href="#6-1-逐事务-fsync-的提交开销" class="headerlink" title="6.1 逐事务 fsync 的提交开销"></a>6.1 逐事务 fsync 的提交开销</h3><p>双 1 配置下，事务提交需要等待 redo log 同步和 binlog 同步。如果同一时刻有 20 个事务提交，每个事务都各自执行一次 fsync，磁盘就要处理 20 次同步请求。</p>
+<p>更麻烦的是，事务提交还要保证 binlog 的写入顺序，不能完全无序地并发写文件。若提交路径逐个事务串行等待日志同步，即使并发连接很多，整体吞吐也会卡在每次 fsync 的耗时上。</p>
+<p>解决思路很直接：把这 20 个事务的日志合并成一批，用一次写入或一次同步覆盖多个事务。这样做的目标，是减少日志同步次数，把磁盘同步的成本摊到一组事务上。</p>
+<h3 id="6-2-组提交的基本原理：由-leader-合并一组事务的日志同步"><a href="#6-2-组提交的基本原理：由-leader-合并一组事务的日志同步" class="headerlink" title="6.2 组提交的基本原理：由 leader 合并一组事务的日志同步"></a>6.2 组提交的基本原理：由 leader 合并一组事务的日志同步</h3><p>组提交的做法，是把几乎同时提交的事务凑成一组。组内的线程并不各自去写日志、各自等 fsync，而是选出一个线程作为 leader，由它代表整组执行写入、同步和提交等操作；其余线程作为 follower 挂起等待。leader 完成一轮工作后，唤醒同组的 follower，各自向客户端返回结果。</p>
+<p>这样，一组事务的 binlog 同步可以合并成一次 fsync；redo 的刷盘也由 InnoDB 自己的日志组提交合并处理。原来 20 个事务要各自等待一次磁盘同步，现在变成一组事务共享同步动作，提交的吞吐不再只取决于单个事务的 fsync 耗时。</p>
+<h3 id="6-3-binlog-组提交：Flush、Sync-与-Commit"><a href="#6-3-binlog-组提交：Flush、Sync-与-Commit" class="headerlink" title="6.3 binlog 组提交：Flush、Sync 与 Commit"></a>6.3 binlog 组提交：Flush、Sync 与 Commit</h3><p>binlog 的组提交并没有把所有工作揉成一步，而是拆成 Flush、Sync、Commit 三个首尾相接的阶段。每个阶段都有自己的队列：第一个进入队列的线程自动成为这一阶段的 leader，后面进入的线程成为 follower 并挂起等待，由 leader 处理这一阶段整组的工作。</p>
+<ol>
+<li><strong>Flush</strong>：leader 先推动整组事务对应的 redo log 刷盘，再把这组事务在 binlog cache 中的事件取出来，按顺序写入 binlog 文件，此时 binlog 数据先进入操作系统的 Page Cache。</li>
+<li><strong>Sync</strong>：leader 根据 <code>sync_binlog</code> 的设置，对这一整组 binlog 执行 fsync，使日志持久化到磁盘。</li>
+<li><strong>Commit</strong>：leader 按 binlog 中的事务顺序通知 InnoDB 完成提交，写入 commit 标记、释放事务持有的锁，再唤醒同组所有等待的 follower，由各自向客户端返回提交成功。</li>
+</ol>
+<p>这里有两个容易混在一起的同步动作：Flush 阶段推动的是 redo log 的组提交刷盘，Sync 阶段 fsync 的是 binlog。两份日志是两个独立文件，各有自己的同步动作，不能理解成一次 fsync 同时刷入两个文件。</p>
+<p>Commit 阶段写 commit 标记同样不以再次 fsync redo 为前提；崩溃恢复依据 binlog 中的 XID 补全提交，机制见 5.3 第 3 步。<code>binlog_order_commits</code> 默认开启，使提交阶段按照 binlog 中事务的顺序进行，保证从库重放看到的提交顺序与主库一致。</p>
+<p>三个阶段对应的队列还可以流水线式并行推进：第一组在 Sync 阶段执行 fsync 时，第二组可以在 Flush 阶段准备自己的日志；第一组进入 Commit 阶段时，第二组可以进入 Sync 阶段。Commit 仍按组顺序推进，不会越过前一组。队列并行是为了让 CPU 和磁盘 I&#x2F;O 尽量保持忙碌，同时每个阶段的顺序约束仍然保留。</p>
+<h3 id="6-4-组提交的批次控制：sync-delay-与-no-delay-count"><a href="#6-4-组提交的批次控制：sync-delay-与-no-delay-count" class="headerlink" title="6.4 组提交的批次控制：sync_delay 与 no_delay_count"></a>6.4 组提交的批次控制：sync_delay 与 no_delay_count</h3><p>默认情况下，组提交不会为了凑更多事务而人为停留。<code>binlog_group_commit_sync_delay</code> 默认是 <code>0</code>，<code>binlog_group_commit_sync_no_delay_count</code> 默认也是 <code>0</code>；能同时凑到一起的事务就自然成组，凑不够也不额外等待。</p>
+<p>如果希望把批次做大，可以调大 <code>binlog_group_commit_sync_delay</code>（单位为微秒），让 leader 在同步前多等一段时间，收集更多事务。<code>binlog_group_commit_sync_no_delay_count</code> 则设置一个事务数阈值：等待的组达到该数量就立即同步，不再继续等。</p>
+<p>这两个参数实质上是在拿单个事务的响应延迟换更大的批次。等待时间变长会让事务更晚返回，持有锁和资源的时间也会变长；换来的是更少的 fsync 次数和更高的批处理效率。是否调大，要看业务对延迟和吞吐的取舍。</p>
+<h3 id="6-5-两阶段提交与组提交的分工"><a href="#6-5-两阶段提交与组提交的分工" class="headerlink" title="6.5 两阶段提交与组提交的分工"></a>6.5 两阶段提交与组提交的分工</h3><table>
+<thead>
+<tr>
+<th>对比项</th>
+<th>两阶段提交</th>
+<th>组提交</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>解决的问题</td>
+<td>redo log 与 binlog 在崩溃恢复中的一致性</td>
+<td>多个事务提交时日志同步次数过多</td>
+</tr>
+<tr>
+<td>作用对象</td>
+<td>一个事务的 Prepare、binlog、Commit 顺序</td>
+<td>一组并发提交的事务</td>
+</tr>
+<tr>
+<td>与恢复的关系</td>
+<td>决定 prepared 事务最终提交还是回滚</td>
+<td>不改变恢复判定规则，组内事务仍按 XID 匹配</td>
+</tr>
+<tr>
+<td>与性能的关系</td>
+<td>为了两份日志一致，引入了额外的提交步骤</td>
+<td>合并写入或 fsync，降低同步开销</td>
+</tr>
+</tbody></table>
+<p>两阶段提交规定的是“先准备、再写 binlog、最后提交”的顺序，组提交优化的是“多个事务如何共享一次日志同步”。组内的事务仍然遵循两阶段提交，组提交不会因为合并 fsync 而破坏 XID 关联；双 1 配置提供持久性语义，组提交负责降低高并发下的同步成本。</p>
+<p>把组提交的队列、每个队列里的任务以及三阶段流水线放在一起看，就是下面这张图：</p>
+<p><img src="/img/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/mysql-log-group-commit.png" alt="组提交：Flush 队列由 leader 推动 redo 组提交刷盘并把 binlog 写入文件，Sync 队列由 leader fsync binlog，Commit 队列按序提交并释放锁，三条队列可以流水线并行"></p>
+<p>单个事务的提交顺序已经清楚，多个事务的同步成本也有了合并办法。把这些机制放回一条具体的 SQL，会按什么顺序发生？下一章用一条 <code>update</code> 把它们串起来。</p>
+<hr>
+<h2 id="七、一条-UPDATE-语句的完整执行流程"><a href="#七、一条-UPDATE-语句的完整执行流程" class="headerlink" title="七、一条 UPDATE 语句的完整执行流程"></a>七、一条 UPDATE 语句的完整执行流程</h2><p>前六章把 Buffer Pool、redo log、undo log、binlog、两阶段提交和组提交拆开来讲。这一章把它们放回同一条语句里，按时间顺序看一遍：一条只修改一行的 <code>update</code> 怎样从连接层进入 InnoDB，修改留下哪些日志，事务提交时经历什么，提交返回之后后台还在做什么。</p>
+<p>这条语句在 Server 层完成解析、优化和执行调度，在 InnoDB 中定位到数据页并在 Buffer Pool 里修改；修改留下 undo、redo 和 binlog 事件，提交时经过 prepare、binlog 持久化和 commit 三个位置，提交返回之后，脏页刷盘、checkpoint 推进和 undo 清理仍在后台继续。</p>
+<p>仍以开头那条 <code>update account set balance = 200 where id = 1</code> 为例。<code>account</code> 表的主键是 <code>id</code>，<code>id = 1</code> 这条记录初始余额为 100，它位于数据页 P 中。这条 <code>update</code> 走当前读，定位时要读取最新已提交版本并加排他锁；当前读与快照读的区别、加锁范围已经在事务篇和锁篇讲清楚，本章不再展开，默认定位和加锁条件已经满足。</p>
+<h3 id="7-1-SQL-执行与数据定位：从-Server-层到-Buffer-Pool"><a href="#7-1-SQL-执行与数据定位：从-Server-层到-Buffer-Pool" class="headerlink" title="7.1 SQL 执行与数据定位：从 Server 层到 Buffer Pool"></a>7.1 SQL 执行与数据定位：从 Server 层到 Buffer Pool</h3><p>语句先到连接层建立连接，再进入会话。连接器负责建连、认证和连接管理。</p>
+<p>进入 SQL 执行阶段后，语句按下面的顺序经过 Server 层。</p>
+<ol>
+<li><strong>解析器做词法分析</strong>：把 SQL 文本切成一个个 token，判断哪些是关键字，哪些是表名、列名、常量等非关键字。</li>
+<li><strong>解析器做语法分析</strong>：按照语法规则检查这些 token 组合成的 SQL 是否合法，并构建语法树。语法错误的语句在这一步被拒绝。</li>
+<li><strong>预处理器检查语义</strong>：检查语句中涉及的表、列是否存在；前面的解析器只管语法结构，表和字段是否真实存在由这一步确认。</li>
+<li><strong>优化器生成执行计划</strong>：决定这条 SQL 怎么执行，例如走哪个索引、访问哪张表、按什么顺序取数。例子中的 <code>where id = 1</code> 是主键等值查询，优化器可以选择聚簇索引上的一次定位。</li>
+<li><strong>执行器执行计划</strong>：执行器按照计划调用存储引擎的接口，向引擎要记录或提交修改。存储引擎不一定是 InnoDB，本文按 InnoDB 展开。</li>
+</ol>
+<p>执行器把请求交给 InnoDB 后，InnoDB 按主键索引定位记录：从聚簇索引的根节点开始，沿着非叶子节点一层层找到叶子节点，最终落到保存 <code>id = 1</code> 这条记录的页 P 上。定位本身就要读页：路径上的每个页都先查 Buffer Pool，命中就直接使用，未命中才从磁盘加载；下面以最终的目标页 P 为例。</p>
+<p>定位到页 P 后，InnoDB 检查它是否已经在 Buffer Pool 中。</p>
+<ul>
+<li>如果页 P 已经在 Buffer Pool 中，直接使用内存页，不需要访问磁盘。命中后页在 LRU List 中的位置会按访问规则调整；它是否被移到 Young 区，受 <code>innodb_old_blocks_time</code> 的时间窗口影响。</li>
+<li>如果页 P 不在 Buffer Pool 中，就从磁盘把整页读进来：从 Free List 取出一个空闲页，把页内容加载进去，然后把这个页插入 LRU List 的 Old 区头部。后续访问同一页的其他记录就可以直接命中内存。</li>
+</ul>
+<p>这一步只完成了读取和定位。对于一条 <code>update</code>，接下来才进入真正的修改；修改完成后，页 P 才会变脏并进入 Flush List。</p>
+<h3 id="7-2-InnoDB-的页修改与日志生成"><a href="#7-2-InnoDB-的页修改与日志生成" class="headerlink" title="7.2 InnoDB 的页修改与日志生成"></a>7.2 InnoDB 的页修改与日志生成</h3><p>找到 <code>id = 1</code> 的记录后，InnoDB 在 Buffer Pool 中完成修改。围绕这次修改，会发生下面几件事。</p>
+<ol>
+<li><strong>生成 undo log</strong>：修改前的旧值被写进 undo 记录，记录所在的 undo 页同样位于 Buffer Pool 中。行记录的 <code>roll_pointer</code> 指向对应的 undo 记录，和旧版本一起构成版本链，供 MVCC 的快照读使用；事务回滚时也使用这份 undo 记录。版本链和 Read View 的细节在事务篇已经讲过，这里不重复。</li>
+<li><strong>修改数据页</strong>：页 P 中的余额从 100 改成 200，行记录的 <code>trx_id</code>、<code>roll_pointer</code> 等字段同步更新。页 P 的内容与磁盘上的旧页不一致，它成为脏页，并被加入 Flush List。页 P 仍然留在 LRU List 中，继续参与访问和淘汰管理。</li>
+<li><strong>生成 redo 记录</strong>：数据页 P 的修改会产生 redo 记录，undo 页的修改同样会产生 redo 记录。这些记录先写到 redo log buffer 中，后续根据提交策略和后台机制写盘。redo 的生成取决于是否发生了页修改，与事务最终是否提交无关（回滚事务也会产生 redo，见 3.2）。</li>
+<li><strong>生成 binlog 事件</strong>：这条 <code>update</code> 对应的变更事件写入当前线程的 binlog cache。此时它还没有进入 binlog 文件，也没有提交；事务如果回滚，这份 cache 会被丢弃（详见 4.4）。</li>
+</ol>
+<p>这些动作在一条语句内部有逻辑先后，多个事务之间则会交错执行。事务执行期间，redo log buffer、binlog cache 和各事务的 undo 记录可以同时处于不同状态；事务提交前，redo 记录可能已经因为缓冲区阈值或后台刷盘写到了磁盘，而 binlog cache 仍留在会话中。这条 <code>update</code> 在提交前对其他事务是否可见，由事务篇的 MVCC 与锁规则决定。</p>
+<h3 id="7-3-事务提交：Prepare、binlog-与-Commit"><a href="#7-3-事务提交：Prepare、binlog-与-Commit" class="headerlink" title="7.3 事务提交：Prepare、binlog 与 Commit"></a>7.3 事务提交：Prepare、binlog 与 Commit</h3><p>修改完成后，事务进入提交阶段。这里只分析一个事务的两阶段提交；多个事务并发提交时，Flush、Sync、Commit 三个阶段的组提交见第六章。以下以双 1 配置为例。</p>
+<ol>
+<li><strong>Prepare</strong>：InnoDB 将事务状态标记为 prepared，记录事务的 XID，并把这次修改对应的 redo 按 <code>innodb_flush_log_at_trx_commit = 1</code> 的要求完成持久化。开启组提交时，这一步的 redo 刷盘由 Flush 阶段合并执行，单个事务时组里只有它自己。</li>
+<li><strong>写 binlog</strong>：Server 层把当前线程 binlog cache 中的事务事件写入 binlog 文件，事件末尾包含 XID 结束事件；随后按 <code>sync_binlog = 1</code> 执行 fsync。</li>
+<li><strong>Commit</strong>：Server 层确认 binlog 已经完整持久化后，通知 InnoDB 完成提交。InnoDB 在 redo log 中写入 commit 标记并释放事务持有的锁，随后由 Server 层向客户端返回提交成功。commit 标记的持久性说明与崩溃恢复判定见 5.3 第 3 步。</li>
+</ol>
+<p>下表把一条 <code>update</code> 的关键阶段、页状态和日志状态放在一起。</p>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>主要动作</th>
+<th>数据页与链表</th>
+<th>日志状态</th>
+<th>失败或后续依据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>解析与优化</td>
+<td>词法、语法、预处理、优化器选择主键定位</td>
+<td>无页变化</td>
+<td>无</td>
+<td>不涉及事务恢复</td>
+</tr>
+<tr>
+<td>定位与加载</td>
+<td>聚簇索引定位到页 P；未命中时从 Free List 取页加载到 Old 区</td>
+<td>页 P 进入 Buffer Pool 和 LRU List</td>
+<td>无</td>
+<td>仅读，无修改</td>
+</tr>
+<tr>
+<td>执行修改</td>
+<td>生成 undo，修改页 P，生成 redo 与 binlog 事件</td>
+<td>页 P 变脏，加入 Flush List；undo 页同样会修改</td>
+<td>redo 在 redo log buffer；binlog 事件在线程 binlog cache</td>
+<td>未提交修改可由 undo 回滚</td>
+</tr>
+<tr>
+<td>Prepare</td>
+<td>标记 prepared，记录 XID，持久化 redo</td>
+<td>页 P 仍可能是脏页</td>
+<td>prepared 状态的 redo 已持久化</td>
+<td>完整 binlog 中没有该 XID 则回滚</td>
+</tr>
+<tr>
+<td>写 binlog</td>
+<td>把 binlog cache 写入 binlog 文件并 fsync，写入 XID</td>
+<td>页 P 仍可能是脏页</td>
+<td>binlog 完整持久化</td>
+<td>完整 XID 匹配后可判定提交</td>
+</tr>
+<tr>
+<td>Commit</td>
+<td>写 commit 标记，释放锁，向客户端返回</td>
+<td>页 P 可能仍是脏页</td>
+<td>binlog 完整；commit 标记写入 redo</td>
+<td>提交生效，崩溃后由 redo 重放页修改</td>
+</tr>
+<tr>
+<td>提交之后</td>
+<td>后台刷脏页、推进 checkpoint、清理 undo、保留 binlog</td>
+<td>脏页刷盘后变成干净页，可被淘汰回 Free List</td>
+<td>旧 redo 空间可回收，undo 按需清理</td>
+<td>持久性已由 redo 与 binlog 保证</td>
+</tr>
+</tbody></table>
+<p>各个阶段发生崩溃时，恢复的判定已经在第五章按四个时点讲完：关键依据是 redo 中的 prepared 状态和完整 binlog 中是否有同一个 XID，这里不再重复。对于已经成功提交的事务，只要双 1 配置生效、存储设备正常完成落盘，它的修改就由 redo 和 binlog 保护；数据页暂时没有刷盘不影响持久性。</p>
+<h3 id="7-4-提交之后：脏页刷新、checkpoint-推进与-purge"><a href="#7-4-提交之后：脏页刷新、checkpoint-推进与-purge" class="headerlink" title="7.4 提交之后：脏页刷新、checkpoint 推进与 purge"></a>7.4 提交之后：脏页刷新、checkpoint 推进与 purge</h3><p>事务提交返回成功时，页 P 可能还是 Buffer Pool 中的脏页。把内存中的修改持久化到数据文件，是提交之后由后台继续完成的工作。</p>
+<p>后台线程会在多种条件下刷新脏页：脏页比例升高、Buffer Pool 需要淘汰尾部页、redo log 可用空间不足等。redo log 的后台刷盘周期约为每秒一次；脏页刷新没有固定周期，由后台线程按脏页比例、空间压力和 redo 回收进度推进。</p>
+<p>如果 Buffer Pool 需要清理 LRU List 尾部的页，而尾部页是脏页，就必须先把脏页刷新到磁盘，之后才能把这个页从 LRU List 淘汰、放回 Free List。如果尾部页已经是干净页，直接释放即可。</p>
+<p>脏页刷盘仍须满足 2.6 的 WAL 顺序：先保证覆盖该页修改的 redo log 已落盘。<code>innodb_flush_log_at_trx_commit</code> 只决定提交路径上是否主动写入和 fsync redo，不改变这条前提。</p>
+<p>脏页刷新到数据文件后，checkpoint 才能向前推进。checkpoint 不因为事务提交本身就自动前进；它前进的前提是 checkpoint 之前的 redo 所对应的页都已经落到数据文件。checkpoint 推进后，旧 redo 占用的日志空间可以回收；新的修改继续在 <code>write pos</code> 处追加 redo，<code>write pos</code> 前进，<code>checkpoint</code> 随脏页刷盘向前推进，形成日志空间的循环复用。</p>
+<p>提交之后，undo 记录是否清理由 purge 按 3.4 的条件判断；binlog 按保留策略继续服务复制与时间点恢复，不随 redo log 的 checkpoint 回收。</p>
+<h3 id="7-5-一条-UPDATE-中各组件的协作"><a href="#7-5-一条-UPDATE-中各组件的协作" class="headerlink" title="7.5 一条 UPDATE 中各组件的协作"></a>7.5 一条 UPDATE 中各组件的协作</h3><p>按阶段归纳这条 <code>update</code> 中各组件的分工：</p>
+<ul>
+<li>Buffer Pool：承载页的加载、读取、修改和淘汰；页 P 在内存中被修改后成为脏页，进入 Flush List。</li>
+<li>undo log：保存修改前的旧值，连接版本链；用于事务回滚、崩溃后撤销未完成事务和 MVCC 快照读，并在不再需要时由 purge 清理。</li>
+<li>redo log：用 WAL 保护数据页和 undo 页的修改；崩溃后从 checkpoint 开始前滚，通过 <code>write pos</code> 与 checkpoint 的循环复用管理日志空间。</li>
+<li>binlog：记录 Server 层的变更事件，按线程 binlog cache、binlog 文件、刷盘策略这条路径写出，用于主从复制和时间点恢复。</li>
+<li>两阶段提交与组提交：两阶段提交用 prepare、binlog、commit 和 XID 保证 InnoDB 与 binlog 的恢复一致性；组提交把多个事务的日志同步合并，降低高并发提交的 fsync 成本。</li>
+<li>后台工作：刷新脏页、推进 checkpoint、运行 purge、按策略保留 binlog；这些工作决定空间何时回收，不影响已经提交事务的持久性判定。</li>
+</ul>
+<p>这些后台动作与前面的一次提交共同支撑了开头那句“事务提交成功”。把这条 <code>update</code> 的完整流程画成图，就是：</p>
+<p><img src="/img/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/mysql-log-update-full-flow.png" alt="一条 UPDATE 的完整流程：Server 层解析优化，InnoDB 定位并修改页 P，生成 undo、redo、binlog cache，经两阶段提交后后台刷盘"></p>
+<p>回到开头的问题：整条链路可以压缩成哪些可复述的要点？下一章做总结。</p>
+<hr>
+<h2 id="八、总结"><a href="#八、总结" class="headerlink" title="八、总结"></a>八、总结</h2><p>第七章把各个组件放回同一条时间线。现在回到开头的问题：一条 <code>update</code> 返回提交成功时，磁盘上的数据页可能还是旧值，数据库靠什么在宕机后不丢已提交的修改，又靠什么保证回滚和主从复制得到一致的结果？</p>
+<p>这条链路可以拆成四层来看。</p>
+<ul>
+<li><strong>性能层</strong>：Buffer Pool 把数据页缓存进内存，修改先发生在内存页中。脏页延迟刷盘换来了提交路径上更少的随机 I&#x2F;O，也留下了内存页与磁盘页暂时不一致的窗口。</li>
+<li><strong>持久性与原子性层</strong>：redo log 用 WAL 保护脏页修改，用 <code>write pos</code>、checkpoint 和 LSN 让固定容量的日志循环使用；undo log 保存旧值，既用于回滚，也用于 MVCC 历史版本。崩溃恢复先重放 redo，再用 undo 回滚未完成事务。</li>
+<li><strong>一致性与同步层</strong>：binlog 记录 Server 层的变更事件，服务主从复制和时间点恢复；两阶段提交用 prepare、binlog、commit 和 XID 把 InnoDB 的提交结果与 binlog 的完整记录对齐。</li>
+<li><strong>性能优化与空间回收层</strong>：双 1 配置保证持久性，组提交合并多个事务的日志同步；后台刷新脏页推进 checkpoint、回收 redo 空间，purge 清理不再需要的 undo 版本，binlog 按保留策略继续服务复制与恢复。</li>
+</ul>
+<h3 id="8-1-三种日志的区别与联系"><a href="#8-1-三种日志的区别与联系" class="headerlink" title="8.1 三种日志的区别与联系"></a>8.1 三种日志的区别与联系</h3><p>三种日志的职责分别如下。</p>
+<ul>
+<li>redo log：InnoDB 引擎层的页级重做日志。它用 WAL 保证提交成功的事务在崩溃后可以前滚，循环使用日志空间，也保护 undo 页的修改。</li>
+<li>undo log：记录修改前的旧值。它支撑事务回滚和原子性，也通过版本链支撑 MVCC 快照读；提交后由 purge 判断何时清理。</li>
+<li>binlog：MySQL Server 层的逻辑变更日志。它记录 DDL、DML 等变更事件，供主从复制和基于时间点的恢复使用；文件按策略保留。</li>
+</ul>
+<p>三者的联系集中在一条事务的提交和一次崩溃恢复上：redo 保护包含 undo 页在内的页修改；undo 在 redo 前滚之后负责撤销未完成事务；binlog 中完整事务的 XID 决定 prepared 事务最终提交还是回滚。redo 与 binlog 的完整对比表已经在 4.7 给出，这里不再重复。</p>
+<h3 id="8-2-内存与日志之间的关系"><a href="#8-2-内存与日志之间的关系" class="headerlink" title="8.2 内存与日志之间的关系"></a>8.2 内存与日志之间的关系</h3><ul>
+<li><strong>Buffer Pool 与 redo log</strong>：Buffer Pool 让修改先发生在内存页中，脏页延迟刷盘；redo log 为这段延迟提供持久性保护。脏页刷盘前，对应的 redo 必须先落盘；脏页刷盘并推进 checkpoint 后，旧 redo 空间才可以回收。</li>
+<li><strong>undo log 与 MVCC</strong>：回滚和快照读共用同一份 undo 记录。数据页保存当前版本，undo 保存历史版本，版本链通过 <code>trx_id</code> 和 <code>roll_pointer</code> 连接；历史版本何时清理由 Read View 的活跃情况决定。</li>
+<li><strong>redo log 与 binlog</strong>：两者分属 InnoDB 和 Server 层，用途、记录内容和保留方式不同。redo 负责单机崩溃恢复，binlog 负责复制与时间点恢复；内部两阶段提交让两份日志在事务提交与崩溃恢复时给出一致结论。</li>
+<li><strong>checkpoint 与 purge</strong>：checkpoint 回收的是 redo log 空间，前提是相关脏页已经刷盘；purge 清理的是不再被任何 Read View 需要的 undo 版本和删除记录。两者回收的对象不同，不能混为一谈。</li>
+</ul>
+<p>一条更新从内存页出发，经过 redo、undo、binlog 和两阶段提交，最后由后台刷盘与 purge 收尾。内存页决定读写快慢，日志决定崩溃、回滚和复制时的结果，这几层配合起来，事务提交后的那句“成功”才有意义。</p>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://LI-S-H.github.io">青山木</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://li-s-h.github.io/2026/12/17/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/">https://li-s-h.github.io/2026/12/17/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://LI-S-H.github.io" target="_blank">青山木</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/binlog/">binlog</a><a class="post-meta__tags" href="/tags/MySQL/">MySQL</a><a class="post-meta__tags" href="/tags/InnoDB/">InnoDB</a><a class="post-meta__tags" href="/tags/Buffer-Pool/">Buffer Pool</a><a class="post-meta__tags" href="/tags/redo-log/">redo log</a><a class="post-meta__tags" href="/tags/undo-log/">undo log</a><a class="post-meta__tags" href="/tags/%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/">两阶段提交</a><a class="post-meta__tags" href="/tags/%E7%BB%84%E6%8F%90%E4%BA%A4/">组提交</a></div><div class="post-share"><div class="social-share" data-image="/img/title-picture/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4.jpg" data-sites="facebook,x,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related full-width" href="/2026/12/14/MySQL%20%E9%94%81%E5%85%A8%E8%A7%A3%EF%BC%9A%E9%94%81%E7%B1%BB%E5%9E%8B%E3%80%81%E5%8A%A0%E9%94%81%E8%A7%84%E5%88%99%E4%B8%8E%E6%AD%BB%E9%94%81%E5%A4%84%E7%BD%AE/" title="MySQL 锁全解：锁类型、加锁规则与死锁处置"><img class="cover" src="/img/title-picture/MySQL%20%E9%94%81%E5%85%A8%E8%A7%A3%EF%BC%9A%E9%94%81%E7%B1%BB%E5%9E%8B%E3%80%81%E5%8A%A0%E9%94%81%E8%A7%84%E5%88%99%E4%B8%8E%E6%AD%BB%E9%94%81%E5%A4%84%E7%BD%AE.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">MySQL 锁全解：锁类型、加锁规则与死锁处置</div></div><div class="info-2"><div class="info-item-1">先讲清 MySQL 有哪些锁——表级五种、行级四种；再按唯一索引、非唯一索引、无索引三条路径算出一条 SQL 的锁范围，等值命中退化成记录锁、等值不命中退化成间隙锁、范围查询一路临键锁到 supremum；RR 下这套锁如何挡住当前读的幻读，update 没走索引为什么等于锁全表，insert 的隐式锁怎么省掉锁结构；最后用两个可复现案例讲死锁的检测与解法。</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/2026/12/14/MySQL%20%E9%94%81%E5%85%A8%E8%A7%A3%EF%BC%9A%E9%94%81%E7%B1%BB%E5%9E%8B%E3%80%81%E5%8A%A0%E9%94%81%E8%A7%84%E5%88%99%E4%B8%8E%E6%AD%BB%E9%94%81%E5%A4%84%E7%BD%AE/" title="MySQL 锁全解：锁类型、加锁规则与死锁处置"><img class="cover" src="/img/title-picture/MySQL%20%E9%94%81%E5%85%A8%E8%A7%A3%EF%BC%9A%E9%94%81%E7%B1%BB%E5%9E%8B%E3%80%81%E5%8A%A0%E9%94%81%E8%A7%84%E5%88%99%E4%B8%8E%E6%AD%BB%E9%94%81%E5%A4%84%E7%BD%AE.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-14</div><div class="info-item-2">MySQL 锁全解：锁类型、加锁规则与死锁处置</div></div><div class="info-2"><div class="info-item-1">先讲清 MySQL 有哪些锁——表级五种、行级四种；再按唯一索引、非唯一索引、无索引三条路径算出一条 SQL 的锁范围，等值命中退化成记录锁、等值不命中退化成间隙锁、范围查询一路临键锁到 supremum；RR 下这套锁如何挡住当前读的幻读，update 没走索引为什么等于锁全表，insert 的隐式锁怎么省掉锁结构；最后用两个可复现案例讲死锁的检测与解法。</div></div></div></a><a class="pagination-related" href="/2026/12/11/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/" title="MySQL 索引全解：B+ 树、回表与失效诊断"><img class="cover" src="/img/title-picture/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD.png" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-11</div><div class="info-item-2">MySQL 索引全解：B+ 树、回表与失效诊断</div></div><div class="info-2"><div class="info-item-1">从「一条带条件的查询要读几个页」出发，把索引拆成页内与页间两级定位：页的七段结构与页目录怎么让页内链表支持二分，B+ 树为什么从链表长出来、扇出为什么能到几百、三层能覆盖多少行，聚簇索引与二级索引的叶子差别与一次回表的真实代价，页分裂与页合并怎么影响填充率，联合索引的排序规则如何推出最左前缀，五种写法各自卡在哪一层，最后落到建索引的三项代价、优化器为什么放弃索引、深分页的两种改法与单表容量的算式。</div></div></div></a><a class="pagination-related" href="/2026/12/09/MySQL%20%E5%9F%BA%E7%A1%80%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%B8%80%E6%9D%A1%20SQL%20%E7%9A%84%E6%89%A7%E8%A1%8C%E6%B5%81%E7%A8%8B%E4%B8%8E%20InnoDB%20%E5%AD%98%E5%82%A8%E7%BB%93%E6%9E%84/" title="MySQL 基础全解：一条 SQL 的执行流程与 InnoDB 存储结构"><img class="cover" src="/img/title-picture/MySQL%20%E5%9F%BA%E7%A1%80%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%B8%80%E6%9D%A1%20SQL%20%E7%9A%84%E6%89%A7%E8%A1%8C%E6%B5%81%E7%A8%8B%E4%B8%8E%20InnoDB%20%E5%AD%98%E5%82%A8%E7%BB%93%E6%9E%84.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-09</div><div class="info-item-2">MySQL 基础全解：一条 SQL 的执行流程与 InnoDB 存储结构</div></div><div class="info-2"><div class="info-item-1">从「一句 select 打给 MySQL 内部发生了什么」出发，按一条 SQL 的实际走向拆开三层结构与六个组件：连接器怎么建立并回收连接、查询缓存为什么被 8.0 删掉、解析器与预处理器怎么把 SQL 变成语法树、优化器按什么成本定执行计划、执行器如何以记录为单位取数并把过滤下推到索引；再从记录往下走到磁盘，讲表空间、段、区、页、行的层级，页为什么是 16KB，区为什么按 1MB 分配，Compact 行格式的每一段字节、NULL 位图的算法、三个隐藏字段，以及行溢出的两种处理方式。</div></div></div></a><a class="pagination-related" href="/2026/12/12/MySQL%20%E4%BA%8B%E5%8A%A1%E5%85%A8%E8%A7%A3%EF%BC%9A%E9%9A%94%E7%A6%BB%E7%BA%A7%E5%88%AB%E3%80%81MVCC%20%E4%B8%8E%E7%89%88%E6%9C%AC%E9%93%BE/" title="MySQL 事务全解：隔离级别、MVCC 与版本链"><img class="cover" src="/img/title-picture/MySQL%20%E4%BA%8B%E5%8A%A1%E5%85%A8%E8%A7%A3%EF%BC%9A%E9%9A%94%E7%A6%BB%E7%BA%A7%E5%88%AB%E3%80%81MVCC%20%E4%B8%8E%E7%89%88%E6%9C%AC%E9%93%BE.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-12</div><div class="info-item-2">MySQL 事务全解：隔离级别、MVCC 与版本链</div></div><div class="info-2"><div class="info-item-1">从脏读、不可重复读、幻读三类并发问题出发，串起事务与 ACID、四个隔离级别；MVCC 一条线按快照读、Read View 的判断规则、版本链、三个事务的完整时间线逐层拆开，RC 与 RR 的分岔落在 Read View 的生成时机上；当前读与写写并发走锁这条线，最后讲快照读与当前读混用时幻读的缝隙、长事务的代价，并给出排查方法。</div></div></div></a><a class="pagination-related" href="/2026/07/21/Redis%20%E7%BC%93%E5%AD%98%E4%B8%80%E8%87%B4%E6%80%A7%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%BB%8E%20Cache%20Aside%20%E5%88%B0%E5%BB%B6%E8%BF%9F%E5%8F%8C%E5%88%A0%E3%80%81Canal+MQ%20%E7%9A%84%E8%BF%9B%E9%98%B6%E4%B9%8B%E8%B7%AF/" title="Redis 缓存一致性全解：从 Cache Aside 到延迟双删、Canal+MQ 的进阶之路"><img class="cover" src="/img/title-picture/Redis%E7%BC%93%E5%AD%98%E4%B8%80%E8%87%B4%E6%80%A7.png" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-07-21</div><div class="info-item-2">Redis 缓存一致性全解：从 Cache Aside 到延迟双删、Canal+MQ 的进阶之路</div></div><div class="info-2"><div class="info-item-1">引入 Redis 缓存层后，"数据库更新了缓存却没跟上"就成了绕不开的一致性难题。本文按"问题 → 朴素方案为何失败 → Cache Aside → 先删 vs 后删 → TTL 兜底 → 延迟双删 + MQ 重试 → Canal + MQ → 分布式锁 → 何时放弃缓存"的进阶路线，系统讲透更新缓存与删除缓存的取舍、并发读写场景下的脏数据窗口、ACK 时序、Canal 痛点以及强一致业务的选型逻辑，并配多张流程图辅助理解。</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/%E5%A4%B4%E5%83%8F.jpg" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">青山木</div><div class="author-info-description">正在学习Java后端开发＋智能体开发，希望能与大家多多交流</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">132</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">347</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">16</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/LI-S-H"><i class="fab fa-github"></i><span>Follow Me</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/LI-S-H" target="_blank" title="Github"><i class="fab fa-github" style="color: #24292e;"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">欢迎来到我的博客，记录学习与成长的点滴。</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81Buffer-Pool%EF%BC%9A%E6%95%B0%E6%8D%AE%E9%A1%B5%E7%BC%93%E5%AD%98%E4%B8%8E%E8%84%8F%E9%A1%B5"><span class="toc-text">一、Buffer Pool：数据页缓存与脏页</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-1-Buffer-Pool-%E7%9A%84%E4%BD%9C%E7%94%A8%EF%BC%9A%E6%8A%8A%E6%95%B0%E6%8D%AE%E9%A1%B5%E8%AF%BB%E5%86%99%E6%94%B6%E6%95%9B%E5%88%B0%E5%86%85%E5%AD%98"><span class="toc-text">1.1 Buffer Pool 的作用：把数据页读写收敛到内存</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-2-Buffer-Pool-%E7%BC%93%E5%AD%98%E7%9A%84%E5%86%85%E5%AE%B9%EF%BC%9A%E6%95%B0%E6%8D%AE%E9%A1%B5%E3%80%81%E7%B4%A2%E5%BC%95%E9%A1%B5%E4%B8%8E-undo-%E9%A1%B5"><span class="toc-text">1.2 Buffer Pool 缓存的内容：数据页、索引页与 undo 页</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-3-%E8%AF%BB%E5%8F%96%E6%B5%81%E7%A8%8B%EF%BC%9A%E7%BC%93%E5%AD%98%E5%91%BD%E4%B8%AD%E4%B8%8E%E6%9C%AA%E5%91%BD%E4%B8%AD"><span class="toc-text">1.3 读取流程：缓存命中与未命中</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-4-%E4%BF%AE%E6%94%B9%E6%B5%81%E7%A8%8B%EF%BC%9A%E9%A1%B5%E5%8F%98%E8%84%8F%E4%B8%8E%E5%BB%B6%E8%BF%9F%E5%88%B7%E7%9B%98"><span class="toc-text">1.4 修改流程：页变脏与延迟刷盘</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-5-%E4%B8%89%E7%A7%8D%E9%93%BE%E8%A1%A8%EF%BC%9AFree-List%E3%80%81LRU-List-%E4%B8%8E-Flush-List"><span class="toc-text">1.5 三种链表：Free List、LRU List 与 Flush List</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-6-LRU-%E4%BC%98%E5%8C%96%EF%BC%9A%E4%B8%AD%E7%82%B9%E6%8F%92%E5%85%A5%E4%B8%8E-Young-Old-%E5%88%86%E5%8C%BA"><span class="toc-text">1.6 LRU 优化：中点插入与 Young&#x2F;Old 分区</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#1-7-%E8%84%8F%E9%A1%B5%E5%88%B7%E6%96%B0%EF%BC%9A%E5%90%8E%E5%8F%B0%E5%88%B7%E7%9B%98%E3%80%81%E7%A9%BA%E9%97%B4%E5%8E%8B%E5%8A%9B%E4%B8%8E-checkpoint"><span class="toc-text">1.7 脏页刷新：后台刷盘、空间压力与 checkpoint</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81redo-log%EF%BC%9A%E6%97%A5%E5%BF%97%E6%8C%81%E4%B9%85%E5%8C%96%E4%B8%8E%E5%B4%A9%E6%BA%83%E5%89%8D%E6%BB%9A"><span class="toc-text">二、redo log：日志持久化与崩溃前滚</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#2-1-%E8%84%8F%E9%A1%B5%E5%BB%B6%E8%BF%9F%E5%88%B7%E7%9B%98%E7%95%99%E4%B8%8B%E7%9A%84%E5%B4%A9%E6%BA%83%E7%AA%97%E5%8F%A3"><span class="toc-text">2.1 脏页延迟刷盘留下的崩溃窗口</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-2-redo-log-%E7%9A%84%E8%AE%B0%E5%BD%95%E5%86%85%E5%AE%B9%EF%BC%9A%E9%A1%B5%E7%BA%A7%E9%87%8D%E5%81%9A%E8%AE%B0%E5%BD%95"><span class="toc-text">2.2 redo log 的记录内容：页级重做记录</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-3-redo-log-%E9%99%8D%E4%BD%8E%E5%86%99%E7%9B%98%E6%88%90%E6%9C%AC%E7%9A%84%E5%8E%9F%E5%9B%A0"><span class="toc-text">2.3 redo log 降低写盘成本的原因</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-4-redo-log-buffer%EF%BC%9A%E6%97%A5%E5%BF%97%E5%86%99%E5%85%A5%E7%9A%84%E4%B8%89%E5%B1%82%E8%B7%AF%E5%BE%84"><span class="toc-text">2.4 redo log buffer：日志写入的三层路径</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-5-redo-log-%E5%88%B7%E7%9B%98%E7%AD%96%E7%95%A5%EF%BC%9Ainnodb-flush-log-at-trx-commit"><span class="toc-text">2.5 redo log 刷盘策略：innodb_flush_log_at_trx_commit</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-6-WAL%EF%BC%9AWrite-Ahead-Logging"><span class="toc-text">2.6 WAL：Write-Ahead Logging</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-7-redo-log-%E7%9A%84%E5%BE%AA%E7%8E%AF%E5%86%99%E5%85%A5%EF%BC%9Awrite-pos%E3%80%81checkpoint-%E4%B8%8E-LSN"><span class="toc-text">2.7 redo log 的循环写入：write pos、checkpoint 与 LSN</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-8-checkpoint%EF%BC%9A%E8%84%8F%E9%A1%B5%E5%88%B7%E6%96%B0%E4%B8%8E-redo-%E7%A9%BA%E9%97%B4%E5%9B%9E%E6%94%B6"><span class="toc-text">2.8 checkpoint：脏页刷新与 redo 空间回收</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-9-%E5%B4%A9%E6%BA%83%E6%81%A2%E5%A4%8D%EF%BC%9Aredo-%E5%89%8D%E6%BB%9A%E4%B8%8E-undo-%E5%9B%9E%E6%BB%9A"><span class="toc-text">2.9 崩溃恢复：redo 前滚与 undo 回滚</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81undo-log%EF%BC%9A%E4%BA%8B%E5%8A%A1%E5%9B%9E%E6%BB%9A%E4%B8%8E%E5%8E%86%E5%8F%B2%E7%89%88%E6%9C%AC"><span class="toc-text">三、undo log：事务回滚与历史版本</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#3-1-undo-log-%E7%9A%84%E4%BD%9C%E7%94%A8%EF%BC%9A%E6%92%A4%E9%94%80%E4%BF%AE%E6%94%B9%E4%B8%8E%E4%BF%9D%E8%AF%81%E5%8E%9F%E5%AD%90%E6%80%A7"><span class="toc-text">3.1 undo log 的作用：撤销修改与保证原子性</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-2-undo-log-%E7%9A%84%E8%AE%B0%E5%BD%95%E4%B8%8E-ROLLBACK-%E8%BF%87%E7%A8%8B"><span class="toc-text">3.2 undo log 的记录与 ROLLBACK 过程</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-3-undo-log-%E4%B8%8E-MVCC%EF%BC%9A%E5%8E%86%E5%8F%B2%E7%89%88%E6%9C%AC%E9%93%BE%E7%9A%84%E5%A4%8D%E7%94%A8"><span class="toc-text">3.3 undo log 与 MVCC：历史版本链的复用</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-4-undo-log-%E7%9A%84%E6%B8%85%E7%90%86%EF%BC%9Apurge-%E4%B8%8E-Read-View"><span class="toc-text">3.4 undo log 的清理：purge 与 Read View</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-5-undo-log-%E4%B8%8E-redo-log-%E7%9A%84%E5%85%B3%E7%B3%BB"><span class="toc-text">3.5 undo log 与 redo log 的关系</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81binlog%EF%BC%9AServer-%E5%B1%82%E7%9A%84%E9%80%BB%E8%BE%91%E5%8F%98%E6%9B%B4%E6%97%A5%E5%BF%97"><span class="toc-text">四、binlog：Server 层的逻辑变更日志</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#4-1-redo-log-%E6%97%A0%E6%B3%95%E6%89%BF%E6%8B%85%E7%9A%84%E4%B8%A4%E9%A1%B9%E9%9C%80%E6%B1%82"><span class="toc-text">4.1 redo log 无法承担的两项需求</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-2-binlog-%E7%9A%84%E5%9F%BA%E6%9C%AC%E6%A6%82%E5%BF%B5%EF%BC%9AServer-%E5%B1%82%E9%80%BB%E8%BE%91%E6%97%A5%E5%BF%97"><span class="toc-text">4.2 binlog 的基本概念：Server 层逻辑日志</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-3-binlog-%E7%9A%84%E4%B8%89%E7%A7%8D%E6%A0%BC%E5%BC%8F%EF%BC%9ASTATEMENT%E3%80%81ROW-%E4%B8%8E-MIXED"><span class="toc-text">4.3 binlog 的三种格式：STATEMENT、ROW 与 MIXED</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-4-binlog-%E7%9A%84%E5%86%99%E5%85%A5%EF%BC%9Abinlog-cache-%E4%B8%8E%E6%96%87%E4%BB%B6%E5%88%87%E6%8D%A2"><span class="toc-text">4.4 binlog 的写入：binlog cache 与文件切换</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-5-binlog-%E7%9A%84%E5%88%B7%E7%9B%98%EF%BC%9Async-binlog-%E4%B8%8E%E5%8F%8C-1-%E9%85%8D%E7%BD%AE"><span class="toc-text">4.5 binlog 的刷盘：sync_binlog 与双 1 配置</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-6-binlog-%E7%9A%84%E7%94%A8%E9%80%94%EF%BC%9A%E4%B8%BB%E4%BB%8E%E5%A4%8D%E5%88%B6%E4%B8%8E%E6%97%B6%E9%97%B4%E7%82%B9%E6%81%A2%E5%A4%8D"><span class="toc-text">4.6 binlog 的用途：主从复制与时间点恢复</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-7-redo-log-%E4%B8%8E-binlog-%E7%9A%84%E5%88%86%E5%B7%A5"><span class="toc-text">4.7 redo log 与 binlog 的分工</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4%EF%BC%9Aredo-log-%E4%B8%8E-binlog-%E7%9A%84%E4%B8%80%E8%87%B4%E6%80%A7"><span class="toc-text">五、两阶段提交：redo log 与 binlog 的一致性</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#5-1-redo-log-%E4%B8%8E-binlog-%E7%BC%BA%E5%B0%91%E5%85%B1%E5%90%8C%E7%9A%84%E5%8E%9F%E5%AD%90%E6%8F%90%E4%BA%A4%E7%82%B9"><span class="toc-text">5.1 redo log 与 binlog 缺少共同的原子提交点</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-2-Prepare-%E4%B8%8E-Commit%EF%BC%9A%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4%E7%9A%84%E4%B8%A4%E4%B8%AA%E9%98%B6%E6%AE%B5"><span class="toc-text">5.2 Prepare 与 Commit：两阶段提交的两个阶段</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-3-%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4%E7%9A%84%E5%AE%8C%E6%95%B4%E6%89%A7%E8%A1%8C%E9%A1%BA%E5%BA%8F"><span class="toc-text">5.3 两阶段提交的完整执行顺序</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-4-XID%EF%BC%9Aprepared-%E4%BA%8B%E5%8A%A1%E4%B8%8E-binlog-%E4%BA%8B%E5%8A%A1%E7%9A%84%E5%85%B3%E8%81%94%E6%A0%87%E8%AF%86"><span class="toc-text">5.4 XID：prepared 事务与 binlog 事务的关联标识</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-5-%E5%B4%A9%E6%BA%83%E6%81%A2%E5%A4%8D%EF%BC%9A%E5%9B%9B%E4%B8%AA%E6%97%B6%E7%82%B9%E7%9A%84%E5%88%A4%E5%AE%9A"><span class="toc-text">5.5 崩溃恢复：四个时点的判定</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#5-6-%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4%E7%9A%84%E4%BF%9D%E8%AF%81%E8%8C%83%E5%9B%B4%E4%B8%8E%E5%B1%80%E9%99%90"><span class="toc-text">5.6 两阶段提交的保证范围与局限</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E7%BB%84%E6%8F%90%E4%BA%A4%EF%BC%9A%E4%BA%8B%E5%8A%A1%E6%8F%90%E4%BA%A4%E7%9A%84%E6%97%A5%E5%BF%97%E5%90%8C%E6%AD%A5%E5%90%88%E5%B9%B6"><span class="toc-text">六、组提交：事务提交的日志同步合并</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#6-1-%E9%80%90%E4%BA%8B%E5%8A%A1-fsync-%E7%9A%84%E6%8F%90%E4%BA%A4%E5%BC%80%E9%94%80"><span class="toc-text">6.1 逐事务 fsync 的提交开销</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-2-%E7%BB%84%E6%8F%90%E4%BA%A4%E7%9A%84%E5%9F%BA%E6%9C%AC%E5%8E%9F%E7%90%86%EF%BC%9A%E7%94%B1-leader-%E5%90%88%E5%B9%B6%E4%B8%80%E7%BB%84%E4%BA%8B%E5%8A%A1%E7%9A%84%E6%97%A5%E5%BF%97%E5%90%8C%E6%AD%A5"><span class="toc-text">6.2 组提交的基本原理：由 leader 合并一组事务的日志同步</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-3-binlog-%E7%BB%84%E6%8F%90%E4%BA%A4%EF%BC%9AFlush%E3%80%81Sync-%E4%B8%8E-Commit"><span class="toc-text">6.3 binlog 组提交：Flush、Sync 与 Commit</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-4-%E7%BB%84%E6%8F%90%E4%BA%A4%E7%9A%84%E6%89%B9%E6%AC%A1%E6%8E%A7%E5%88%B6%EF%BC%9Async-delay-%E4%B8%8E-no-delay-count"><span class="toc-text">6.4 组提交的批次控制：sync_delay 与 no_delay_count</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#6-5-%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4%E4%B8%8E%E7%BB%84%E6%8F%90%E4%BA%A4%E7%9A%84%E5%88%86%E5%B7%A5"><span class="toc-text">6.5 两阶段提交与组提交的分工</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E4%B8%80%E6%9D%A1-UPDATE-%E8%AF%AD%E5%8F%A5%E7%9A%84%E5%AE%8C%E6%95%B4%E6%89%A7%E8%A1%8C%E6%B5%81%E7%A8%8B"><span class="toc-text">七、一条 UPDATE 语句的完整执行流程</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#7-1-SQL-%E6%89%A7%E8%A1%8C%E4%B8%8E%E6%95%B0%E6%8D%AE%E5%AE%9A%E4%BD%8D%EF%BC%9A%E4%BB%8E-Server-%E5%B1%82%E5%88%B0-Buffer-Pool"><span class="toc-text">7.1 SQL 执行与数据定位：从 Server 层到 Buffer Pool</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-2-InnoDB-%E7%9A%84%E9%A1%B5%E4%BF%AE%E6%94%B9%E4%B8%8E%E6%97%A5%E5%BF%97%E7%94%9F%E6%88%90"><span class="toc-text">7.2 InnoDB 的页修改与日志生成</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-3-%E4%BA%8B%E5%8A%A1%E6%8F%90%E4%BA%A4%EF%BC%9APrepare%E3%80%81binlog-%E4%B8%8E-Commit"><span class="toc-text">7.3 事务提交：Prepare、binlog 与 Commit</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-4-%E6%8F%90%E4%BA%A4%E4%B9%8B%E5%90%8E%EF%BC%9A%E8%84%8F%E9%A1%B5%E5%88%B7%E6%96%B0%E3%80%81checkpoint-%E6%8E%A8%E8%BF%9B%E4%B8%8E-purge"><span class="toc-text">7.4 提交之后：脏页刷新、checkpoint 推进与 purge</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#7-5-%E4%B8%80%E6%9D%A1-UPDATE-%E4%B8%AD%E5%90%84%E7%BB%84%E4%BB%B6%E7%9A%84%E5%8D%8F%E4%BD%9C"><span class="toc-text">7.5 一条 UPDATE 中各组件的协作</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AB%E3%80%81%E6%80%BB%E7%BB%93"><span class="toc-text">八、总结</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#8-1-%E4%B8%89%E7%A7%8D%E6%97%A5%E5%BF%97%E7%9A%84%E5%8C%BA%E5%88%AB%E4%B8%8E%E8%81%94%E7%B3%BB"><span class="toc-text">8.1 三种日志的区别与联系</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#8-2-%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E4%B9%8B%E9%97%B4%E7%9A%84%E5%85%B3%E7%B3%BB"><span class="toc-text">8.2 内存与日志之间的关系</span></a></li></ol></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/2026/12/17/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/" title="MySQL 内存与日志全解：Buffer Pool、三大日志与两阶段提交"><img src="/img/title-picture/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="MySQL 内存与日志全解：Buffer Pool、三大日志与两阶段提交"/></a><div class="content"><a class="title" href="/2026/12/17/MySQL%20%E5%86%85%E5%AD%98%E4%B8%8E%E6%97%A5%E5%BF%97%E5%85%A8%E8%A7%A3%EF%BC%9ABuffer%20Pool%E3%80%81%E4%B8%89%E5%A4%A7%E6%97%A5%E5%BF%97%E4%B8%8E%E4%B8%A4%E9%98%B6%E6%AE%B5%E6%8F%90%E4%BA%A4/" title="MySQL 内存与日志全解：Buffer Pool、三大日志与两阶段提交">MySQL 内存与日志全解：Buffer Pool、三大日志与两阶段提交</a><time datetime="2026-12-16T18:08:30.000Z" title="发表于 2026-12-17 02:08:30">2026-12-17</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/12/14/MySQL%20%E9%94%81%E5%85%A8%E8%A7%A3%EF%BC%9A%E9%94%81%E7%B1%BB%E5%9E%8B%E3%80%81%E5%8A%A0%E9%94%81%E8%A7%84%E5%88%99%E4%B8%8E%E6%AD%BB%E9%94%81%E5%A4%84%E7%BD%AE/" title="MySQL 锁全解：锁类型、加锁规则与死锁处置"><img src="/img/title-picture/MySQL%20%E9%94%81%E5%85%A8%E8%A7%A3%EF%BC%9A%E9%94%81%E7%B1%BB%E5%9E%8B%E3%80%81%E5%8A%A0%E9%94%81%E8%A7%84%E5%88%99%E4%B8%8E%E6%AD%BB%E9%94%81%E5%A4%84%E7%BD%AE.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="MySQL 锁全解：锁类型、加锁规则与死锁处置"/></a><div class="content"><a class="title" href="/2026/12/14/MySQL%20%E9%94%81%E5%85%A8%E8%A7%A3%EF%BC%9A%E9%94%81%E7%B1%BB%E5%9E%8B%E3%80%81%E5%8A%A0%E9%94%81%E8%A7%84%E5%88%99%E4%B8%8E%E6%AD%BB%E9%94%81%E5%A4%84%E7%BD%AE/" title="MySQL 锁全解：锁类型、加锁规则与死锁处置">MySQL 锁全解：锁类型、加锁规则与死锁处置</a><time datetime="2026-12-14T05:20:00.000Z" title="发表于 2026-12-14 13:20:00">2026-12-14</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/12/12/MySQL%20%E4%BA%8B%E5%8A%A1%E5%85%A8%E8%A7%A3%EF%BC%9A%E9%9A%94%E7%A6%BB%E7%BA%A7%E5%88%AB%E3%80%81MVCC%20%E4%B8%8E%E7%89%88%E6%9C%AC%E9%93%BE/" title="MySQL 事务全解：隔离级别、MVCC 与版本链"><img src="/img/title-picture/MySQL%20%E4%BA%8B%E5%8A%A1%E5%85%A8%E8%A7%A3%EF%BC%9A%E9%9A%94%E7%A6%BB%E7%BA%A7%E5%88%AB%E3%80%81MVCC%20%E4%B8%8E%E7%89%88%E6%9C%AC%E9%93%BE.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="MySQL 事务全解：隔离级别、MVCC 与版本链"/></a><div class="content"><a class="title" href="/2026/12/12/MySQL%20%E4%BA%8B%E5%8A%A1%E5%85%A8%E8%A7%A3%EF%BC%9A%E9%9A%94%E7%A6%BB%E7%BA%A7%E5%88%AB%E3%80%81MVCC%20%E4%B8%8E%E7%89%88%E6%9C%AC%E9%93%BE/" title="MySQL 事务全解：隔离级别、MVCC 与版本链">MySQL 事务全解：隔离级别、MVCC 与版本链</a><time datetime="2026-12-12T13:10:00.000Z" title="发表于 2026-12-12 21:10:00">2026-12-12</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/12/11/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/" title="MySQL 索引全解：B+ 树、回表与失效诊断"><img src="/img/title-picture/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD.png" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="MySQL 索引全解：B+ 树、回表与失效诊断"/></a><div class="content"><a class="title" href="/2026/12/11/MySQL%20%E7%B4%A2%E5%BC%95%E5%85%A8%E8%A7%A3%EF%BC%9AB+%20%E6%A0%91%E3%80%81%E5%9B%9E%E8%A1%A8%E4%B8%8E%E5%A4%B1%E6%95%88%E8%AF%8A%E6%96%AD/" title="MySQL 索引全解：B+ 树、回表与失效诊断">MySQL 索引全解：B+ 树、回表与失效诊断</a><time datetime="2026-12-10T19:20:00.000Z" title="发表于 2026-12-11 03:20:00">2026-12-11</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/12/09/MySQL%20%E5%9F%BA%E7%A1%80%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%B8%80%E6%9D%A1%20SQL%20%E7%9A%84%E6%89%A7%E8%A1%8C%E6%B5%81%E7%A8%8B%E4%B8%8E%20InnoDB%20%E5%AD%98%E5%82%A8%E7%BB%93%E6%9E%84/" title="MySQL 基础全解：一条 SQL 的执行流程与 InnoDB 存储结构"><img src="/img/title-picture/MySQL%20%E5%9F%BA%E7%A1%80%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%B8%80%E6%9D%A1%20SQL%20%E7%9A%84%E6%89%A7%E8%A1%8C%E6%B5%81%E7%A8%8B%E4%B8%8E%20InnoDB%20%E5%AD%98%E5%82%A8%E7%BB%93%E6%9E%84.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="MySQL 基础全解：一条 SQL 的执行流程与 InnoDB 存储结构"/></a><div class="content"><a class="title" href="/2026/12/09/MySQL%20%E5%9F%BA%E7%A1%80%E5%85%A8%E8%A7%A3%EF%BC%9A%E4%B8%80%E6%9D%A1%20SQL%20%E7%9A%84%E6%89%A7%E8%A1%8C%E6%B5%81%E7%A8%8B%E4%B8%8E%20InnoDB%20%E5%AD%98%E5%82%A8%E7%BB%93%E6%9E%84/" title="MySQL 基础全解：一条 SQL 的执行流程与 InnoDB 存储结构">MySQL 基础全解：一条 SQL 的执行流程与 InnoDB 存储结构</a><time datetime="2026-12-09T12:30:00.000Z" title="发表于 2026-12-09 20:30:00">2026-12-09</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2025 - 2026 By 青山木</span><span class="framework-info"><span>框架 </span><a target="_blank" rel="noopener" href="https://hexo.io">Hexo 7.3.0</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly 5.5.4</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js?v=5.5.4"></script><script src="/js/main.js?v=5.5.4"></script><div class="js-pjax"></div><script>
+(function() {
+  /* 仅在首页标题上方插入头像 */
+  if (window.location.pathname !== '/' && !window.location.pathname.endsWith('/index.html')) return;
+  var siteTitle = document.getElementById('site-title');
+  if (siteTitle) {
+    var avatar = document.createElement('img');
+    avatar.src = '/img/头像.jpg';
+    avatar.alt = 'avatar';
+    avatar.className = 'avatar-img';
+    siteTitle.parentNode.insertBefore(avatar, siteTitle);
+  }
+})();
+</script>
+<script>
+(function() {
+  // 目录同步参数：150ms 观察器防抖 + 主题 resize 监听 200ms 节流，
+  // 260ms 后再重算高亮；68px = 导航栏 60px + 8px 间距。
+  var TOC_RESIZE_DEBOUNCE = 150;
+  var TOC_SYNC_DELAY = 260;
+  var TOC_NAV_GAP = 8;
+  var MERMAID_WAIT_TIMEOUT = 3000;
+  var IMAGE_WAIT_TIMEOUT = 1200;
+  var TOC_FOLLOW_TIMEOUT = 5000;
+  // 点击目录后的目标标题；图片继续加载导致布局变化时用它重新对齐。
+  var tocPendingTarget = null;
+
+  function initMermaid() {
+    if (window.mermaid) return Promise.resolve();
+    return new Promise(function(resolve, reject) {
+      var script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js';
+      script.onload = function() {
+        mermaid.initialize({
+          startOnLoad: false,
+          // 图表主题固定，避免站点深浅色切换时重新解析整篇文章的所有 Mermaid 图。
+          theme: 'dark',
+          securityLevel: 'loose'
+        });
+        resolve();
+      };
+      script.onerror = reject;
+      document.head.appendChild(script);
+    });
+  }
+
+  // Mermaid 会异步改变文章高度；目录跳转必须等所有图表完成布局后再读取标题位置。
+  window.mermaidReady = Promise.resolve();
+  var renderSequence = 0;
+
+  function waitForStableLayout() {
+    return new Promise(function(resolve) {
+      requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+          // 让 SVG 内的 foreignObject 完成一次实际布局，再刷新 Butterfly 的标题位置缓存。
+          setTimeout(resolve, 50);
+        });
+      });
+    });
+  }
+
+  // Mermaid CDN 或 render 卡住时不能无限等待，超时后按当前实时坐标跳转。
+  function waitForMermaid() {
+    var ready = window.mermaidReady || Promise.resolve();
+    return Promise.race([
+      ready,
+      new Promise(function(resolve) {
+        setTimeout(resolve, MERMAID_WAIT_TIMEOUT);
+      })
+    ]).catch(function() {});
+  }
+
+  // 等待目标标题上方尚未加载完成的图片，避免点击后图片撑开导致落点漂移。
+  function waitForImagesAbove(heading, timeout) {
+    var headingTop = heading.getBoundingClientRect().top + window.scrollY;
+    var pending = Array.prototype.filter.call(
+      document.querySelectorAll('#article-container img'),
+      function(img) {
+        return !(img.complete && img.naturalHeight > 0) &&
+          (img.getBoundingClientRect().top + window.scrollY) < headingTop;
+      }
+    );
+    if (pending.length === 0) return Promise.resolve();
+
+    return new Promise(function(resolve) {
+      var finished = false;
+      var remaining = pending.length;
+      var timer = setTimeout(done, timeout);
+
+      function done() {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        resolve();
+      }
+
+      pending.forEach(function(img) {
+        function onDone() {
+          img.removeEventListener('load', onDone);
+          img.removeEventListener('error', onDone);
+          if (--remaining === 0) done();
+        }
+        img.addEventListener('load', onDone);
+        img.addEventListener('error', onDone);
+      });
+    });
+  }
+
+  function showMermaidSource(pre) {
+    pre.hidden = false;
+    pre.style.display = 'block';
+    pre.style.color = '#d32f2f';
+    pre.style.whiteSpace = 'pre-wrap';
+    pre.style.fontSize = '13px';
+  }
+
+  // Butterfly 只在 resize 时重新缓存标题坐标。图片、字体、图表等异步内容
+  // 加载后会改变正文高度，缓存不刷新就会导致右侧目录高亮与正文标题错位。
+  var tocSyncTimer = 0;
+  function refreshTocPositions() {
+    // 触发主题重新缓存标题坐标（其 resize 监听带 200ms 节流）。
+    window.dispatchEvent(new Event('resize'));
+    // 不补发合成 scroll：主题的 scroll 监听会把“静止时的合成事件”误判为
+    // 向上滚动，导致固定导航栏突然滑出。这里直接按实时坐标更新高亮。
+    clearTimeout(tocSyncTimer);
+    tocSyncTimer = setTimeout(function() {
+      syncTocActive();
+      followPendingTocTarget();
+    }, TOC_SYNC_DELAY);
+  }
+
+  // 滚动到标题位置，统一预留固定导航栏高度。
+  function alignToHeading(heading) {
+    var top = heading.getBoundingClientRect().top + window.scrollY;
+    var nav = document.getElementById('nav');
+    var navHeight = nav ? nav.offsetHeight : 0;
+    var targetTop = Math.max(top - navHeight - TOC_NAV_GAP, 0);
+    if ('scrollBehavior' in document.documentElement.style) {
+      window.scrollTo({ top: targetTop, behavior: 'smooth' });
+    } else {
+      window.scrollTo(0, targetTop);
+    }
+  }
+
+  // 点击目录后图片继续加载会让目标标题移位；在短时间内布局变化后重新对齐。
+  function followPendingTocTarget() {
+    if (!tocPendingTarget) return;
+    if (Date.now() > tocPendingTarget.expires) {
+      tocPendingTarget = null;
+      return;
+    }
+    var heading = document.getElementById(tocPendingTarget.id);
+    if (!heading) {
+      tocPendingTarget = null;
+      return;
+    }
+    alignToHeading(heading);
+  }
+
+  // 按主题 findHeadPosition 的规则更新右侧高亮，但不触发 header 的滚动方向判断。
+  function syncTocActive() {
+    var tocContent = document.querySelector('#card-toc .toc-content');
+    var article = document.getElementById('article-container');
+    if (!tocContent || !article) return;
+
+    var links = tocContent.querySelectorAll('.toc-link');
+    var headings = article.querySelectorAll('h1,h2,h3,h4,h5,h6');
+    if (links.length === 0 || headings.length === 0) return;
+
+    var current = -1;
+    var scrollTop = window.scrollY || document.documentElement.scrollTop;
+    if (scrollTop !== 0) {
+      for (var i = 0; i < headings.length; i++) {
+        var top = headings[i].getBoundingClientRect().top + scrollTop;
+        if (scrollTop > top - 80) {
+          current = i;
+        } else {
+          break;
+        }
+      }
+    }
+
+    tocContent.querySelectorAll('.active').forEach(function(el) {
+      el.classList.remove('active');
+    });
+    if (current < 0 || !links[current]) return;
+
+    var active = links[current];
+    active.classList.add('active');
+    if (!tocContent.classList.contains('is-expand')) {
+      var parent = active.parentNode;
+      while (parent && !parent.matches('.toc')) {
+        if (parent.matches('li')) parent.classList.add('active');
+        parent = parent.parentNode;
+      }
+    }
+  }
+
+  // 监听正文高度变化（图片加载、字体替换、Mermaid 插入等），刷新目录坐标。
+  var articleContainer = document.getElementById('article-container');
+  if (articleContainer && document.getElementById('card-toc')) {
+    if (window.ResizeObserver) {
+      var lastArticleHeight = articleContainer.offsetHeight;
+      var resizeDebounceTimer = 0;
+      new ResizeObserver(function() {
+        clearTimeout(resizeDebounceTimer);
+        resizeDebounceTimer = setTimeout(function() {
+          var height = articleContainer.offsetHeight;
+          // 高度没有实质变化时不重复刷新，避免 resize 与观察器互相触发。
+          if (Math.abs(height - lastArticleHeight) < 2) return;
+          lastArticleHeight = height;
+          refreshTocPositions();
+        }, TOC_RESIZE_DEBOUNCE);
+      }).observe(articleContainer);
+    } else {
+      // 旧浏览器没有 ResizeObserver，至少等页面资源全部加载后刷新一次。
+      window.addEventListener('load', refreshTocPositions);
+    }
+  }
+
+  function renderMermaidDiagrams() {
+    var wraps = document.querySelectorAll('#article-container .mermaid-wrap');
+    if (wraps.length === 0) {
+      window.mermaidReady = Promise.resolve();
+      return window.mermaidReady;
+    }
+
+    var renderTask = initMermaid().then(function() {
+      return Promise.all(Array.prototype.map.call(wraps, function(wrap, index) {
+        var pre = wrap.querySelector('pre.mermaid-src');
+        if (!pre || pre.dataset.rendered === 'true') return Promise.resolve();
+
+        var code = pre.textContent;
+        var id = 'mermaid-' + index + '-' + (++renderSequence);
+        return Promise.resolve().then(function() {
+          return mermaid.render(id, code);
+        }).then(function(result) {
+          pre.dataset.rendered = 'true';
+          pre.style.display = 'none';
+          var div = document.createElement('div');
+          div.innerHTML = result.svg;
+          wrap.insertBefore(div.firstChild, pre.nextSibling);
+        }).catch(function(err) {
+          console.error('[Mermaid] Block #' + index + ' render failed:', err);
+          showMermaidSource(pre);
+        });
+      }));
+    }).then(function() {
+      return waitForStableLayout();
+    }).then(function() {
+      refreshTocPositions();
+    }).catch(function(err) {
+      console.error('[Mermaid] Failed to load mermaid.js:', err);
+      wraps.forEach(function(wrap) {
+        var pre = wrap.querySelector('pre.mermaid-src');
+        if (pre) showMermaidSource(pre);
+      });
+    });
+
+    window.mermaidReady = renderTask;
+    return renderTask;
+  }
+
+  // 页面加载完成后渲染
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', renderMermaidDiagrams);
+  } else {
+    renderMermaidDiagrams();
+  }
+
+  // 拦截目录点击：若图表仍在渲染，等待布局稳定后按实时坐标滚动。
+  // 使用捕获阶段，避免 Butterfly 先按渲染前的坐标启动平滑滚动。
+  var tocNavigationSequence = 0;
+
+  // 用户主动操作时取消等待中的目录跳转，避免稍后抢走滚动位置。
+  ['wheel', 'touchstart', 'mousedown', 'keydown'].forEach(function(type) {
+    window.addEventListener(type, function() {
+      tocNavigationSequence++;
+      tocPendingTarget = null;
+    }, { passive: true, capture: true });
+  });
+
+  // 目录跳转的平滑滚动结束后补一次高亮同步：主题的 scroll 监听带 100ms 节流，
+  // 最后一次滚动事件可能来不及执行，高亮会停在上一节。
+  var navScrollTimer = 0;
+  window.addEventListener('scroll', function() {
+    if (!tocPendingTarget) return;
+    if (Date.now() > tocPendingTarget.expires) {
+      tocPendingTarget = null;
+      return;
+    }
+    clearTimeout(navScrollTimer);
+    navScrollTimer = setTimeout(syncTocActive, 120);
+  }, { passive: true });
+
+  document.addEventListener('click', function(e) {
+    var link = e.target.closest('#card-toc .toc-link');
+    if (!link) return;
+
+    var href = link.getAttribute('href') || '';
+    var hashIndex = href.indexOf('#');
+    if (hashIndex < 0) return;
+
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    var navigationSequence = ++tocNavigationSequence;
+    var rawHeadingId = href.slice(hashIndex + 1);
+    var headingId;
+    try {
+      headingId = decodeURI(rawHeadingId);
+    } catch (err) {
+      // 标题 ID 含无法解码的字符时按原样查找，避免点击直接失效。
+      headingId = rawHeadingId;
+    }
+
+    // 移动端目录是弹层：主题的关闭逻辑在被 stopImmediatePropagation 挡住后
+    // 不会执行，这里补回，否则跳转后弹层仍盖住正文。
+    if (window.innerWidth < 900) {
+      var cardToc = document.getElementById('card-toc');
+      if (cardToc) cardToc.classList.remove('open');
+    }
+
+    waitForMermaid().then(function() {
+      return waitForStableLayout();
+    }).then(function() {
+      var heading = document.getElementById(headingId);
+      if (!heading) return null;
+      return waitForImagesAbove(heading, IMAGE_WAIT_TIMEOUT).then(function() {
+        return heading;
+      });
+    }).then(function(heading) {
+      if (!heading || navigationSequence !== tocNavigationSequence) return;
+
+      // 记录目标并在短时间窗口内跟随布局变化，避免图片加载后标题移位。
+      tocPendingTarget = {
+        id: headingId,
+        expires: Date.now() + TOC_FOLLOW_TIMEOUT
+      };
+      alignToHeading(heading);
+    });
+  }, true);
+
+})();
+</script>
+<script id="canvas_nest" defer="defer" color="107,159,255" opacity="0.6" zIndex="-1" count="99" mobile="false" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/dist/canvas-nest.min.js"></script></div></body></html>
